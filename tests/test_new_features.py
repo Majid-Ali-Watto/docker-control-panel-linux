@@ -196,6 +196,34 @@ class TestRunCmdInput(unittest.TestCase):
         self.assertEqual(run_cmd("echo oops; exit 3").returncode, 3)
 
 
+class TestAsyncRunUiThread(unittest.TestCase):
+    """async_run hands its result to the Tk thread through the registered dispatcher."""
+
+    def setUp(self):
+        from src.utils import utils
+        self.utils = utils
+        self.queued = []
+        utils.set_ui_dispatcher(self.queued.append)
+        self.addCleanup(utils.set_ui_dispatcher, None)
+        sync = patch.object(utils, "startThreadForTask", side_effect=lambda task: task())
+        run = patch.object(utils, "run_cmd", return_value="rows")
+        sync.start(), run.start()
+        self.addCleanup(sync.stop)
+        self.addCleanup(run.stop)
+
+    def test_callback_waits_for_the_ui_thread(self):
+        callback = MagicMock()
+        self.utils.async_run("docker ps", callback)
+        callback.assert_not_called()
+        self.queued.pop()()
+        callback.assert_called_once_with("rows")
+
+    def test_closed_window_is_ignored(self):
+        import tkinter as tk
+        self.utils.set_ui_dispatcher(MagicMock(side_effect=tk.TclError("application has been destroyed")))
+        self.utils.async_run("docker ps", MagicMock())    # must not raise
+
+
 class TestSudoDetection(unittest.TestCase):
 
     def test_no_sudo_needed_when_docker_answers(self):

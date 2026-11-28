@@ -91,13 +91,15 @@ class TestServiceButtons(unittest.TestCase):
     def _press(self, manager, action="start"):
         from src.docker import actions
         output = []
+        root = MagicMock()
+        root.after.side_effect = lambda _ms, fn: fn()     # results come back through root.after
         with patch.object(actions.plat, "service_manager", return_value=manager), \
                 patch.object(actions, "startThreadForTask", side_effect=lambda t: t()), \
                 patch.object(actions, "update_docker_status"), \
                 patch.object(actions, "get_sudo_password", return_value="pw"), \
                 patch.object(actions, "run_cmd", return_value="done") as run, \
                 patch("time.sleep"):
-            getattr(actions, f"{action}_docker_service")(MagicMock(), MagicMock(), MagicMock(), output.append)
+            getattr(actions, f"{action}_docker_service")(root, MagicMock(), MagicMock(), output.append)
         return output, run
 
     def test_each_init_system_gets_its_own_command(self):

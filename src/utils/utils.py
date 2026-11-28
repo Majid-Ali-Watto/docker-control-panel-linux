@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import threading
+import tkinter as tk
 from src.config.config_manager import get_setting
 from src.utils import platform_utils as plat, terminals
 from src.utils.platform_utils import clean_subprocess_env   # noqa: F401  (re-exported: callers import it from here)
@@ -30,6 +31,25 @@ def check_terminal_installed():
 
 # Global variable to track and cancel running operations
 _current_operation = {'event': None}
+
+# Runs a function on the Tk thread (set by the GUI to root.after(0, fn)); None calls it in place
+_ui_dispatcher = {'run': None}
+
+
+def set_ui_dispatcher(run):
+    """Register how async_run hands results to the Tk thread (Tk is not thread-safe)."""
+    _ui_dispatcher['run'] = run
+
+
+def _on_ui_thread(fn):
+    run = _ui_dispatcher['run']
+    if run is None:
+        fn()
+        return
+    try:
+        run(fn)
+    except (tk.TclError, RuntimeError):
+        pass     # the window closed (or the main loop ended) while the command was running
 
 
 def cancel_current_operation():
@@ -187,7 +207,8 @@ def run_cmd(cmd, sudo=False, sudo_password=None, input_text=None):
 def async_run(cmd, callback=None, sudo=False, sudo_password=None, loading_callback=None, cancellable=True):
     """Run a command in a thread. A cancellable run (loading a view) is dropped when a newer one
     starts or the view changes, so a stale list never replaces the current one. Commands that
-    change state pass cancellable=False: their result (status, list reload) must always arrive."""
+    change state pass cancellable=False: their result (status, list reload) must always arrive.
+    `callback` runs on the Tk thread (see set_ui_dispatcher)."""
     cancel_event = threading.Event()
     if cancellable:
         cancel_current_operation()
@@ -200,7 +221,7 @@ def async_run(cmd, callback=None, sudo=False, sudo_password=None, loading_callba
             if not cancel_event.is_set():
                 result = run_cmd(cmd, sudo, sudo_password)
                 if not cancel_event.is_set() and callback:
-                    callback(result)
+                    _on_ui_thread(lambda: callback(result))
         finally:
             # a cancelled run leaves the spinner to the run that replaced it, if there is one
             replaced = _current_operation['event'] not in (None, cancel_event)

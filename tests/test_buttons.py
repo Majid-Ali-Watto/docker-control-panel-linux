@@ -124,7 +124,22 @@ class TestDockerServiceButtons(_Base):
             'systemctl start docker.socket docker.service',
             sudo=True, sudo_password=FAKE_PW,
         )
+        self.assertEqual(self.output, [])     # the result is handed to the Tk thread, not shown here
+        self.root.update()
         self.assertTrue(any('Start Docker' in t for t in self.output))
+        self.assertEqual([c.args for c in self.show_loading.call_args_list], [(True,), (False,)])
+
+    @patch('src.docker.actions.startThreadForTask', side_effect=_sync_thread)
+    def test_status_is_checked_off_the_tk_thread(self, mock_thread):
+        from src.docker.actions import update_docker_status
+        status = tk.StringVar(master=self.root, value="Docker Status: Checking…")
+        for active, text in ((True, "Docker Status: Running ✅"), (False, "Docker Status: Stopped ❌")):
+            with patch('src.docker.actions.docker_service_active', return_value=active):
+                update_docker_status(self.root, status)
+            self.assertNotEqual(status.get(), text)    # only the Tk thread sets the label
+            self.root.update()
+            self.assertEqual(status.get(), text)
+        self.assertEqual(mock_thread.call_count, 2)
 
     @patch('src.docker.actions.startThreadForTask', side_effect=_sync_thread)
     @patch('src.docker.actions.update_docker_status')

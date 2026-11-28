@@ -5,6 +5,7 @@ High-level Docker service actions and bulk container/image/volume/network operat
 
 import os
 import time
+import tkinter as tk
 
 from src.utils import platform_utils as plat
 from src.utils.threads import startThreadForTask
@@ -28,12 +29,21 @@ def check_docker_running():
     return True
 
 
+def _on_tk_thread(root, fn):
+    """Run fn on the Tk thread; the window may have closed while a worker was busy."""
+    try:
+        root.after(0, lambda: root.winfo_exists() and fn())
+    except (tk.TclError, RuntimeError):
+        pass
+
+
 def update_docker_status(root, status_var):
-    """Update Docker service status"""
-    if docker_service_active():
-        status_var.set("Docker Status: Running ✅")
-    else:
-        status_var.set("Docker Status: Stopped ❌")
+    """Refresh the Docker service status. The check (systemctl / `docker info`, up to 5 s) runs on
+    a worker thread and only the label is set on the Tk thread; callable from any thread."""
+    def task():
+        text = "Docker Status: Running ✅" if docker_service_active() else "Docker Status: Stopped ❌"
+        _on_tk_thread(root, lambda: status_var.set(text))
+    startThreadForTask(task)
 
 
 def _run_service_action(action):
@@ -58,13 +68,17 @@ def _service_task(action, title, settle, root, status_var, show_loading_callback
         show_text_output_callback(f"{title} Docker cancelled: controlling the Docker service needs your sudo password.")
         return
 
-    def task():
-        show_loading_callback(True)
-        result = _run_service_action(action)
+    def show_result(result):
         show_loading_callback(False)
         show_text_output_callback(f"{title} Docker Result:\n{result}")
+
+    def task():
+        result = _run_service_action(action)
+        _on_tk_thread(root, lambda: show_result(result))
         time.sleep(settle)
-        root.after(0, lambda: root.winfo_exists() and update_docker_status(root, status_var))
+        update_docker_status(root, status_var)
+
+    show_loading_callback(True)
     startThreadForTask(task)
 
 

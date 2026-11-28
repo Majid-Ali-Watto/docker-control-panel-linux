@@ -45,6 +45,7 @@ from src.config.config_menu import get_menu_structure, VIEW_BUTTONS
 from src.utils import terminals
 from src.utils.utils import (
     check_docker_installed, is_docker_running, check_terminal_installed, docker_needs_sudo, notify,
+    set_ui_dispatcher,
 )
 from src.config.config_manager import (
     has_saved_password, load_selected_theme, save_selected_theme, password_storage,
@@ -131,7 +132,9 @@ class DockerGUI:
             title="Docker Control Panel",
             themename=themes[self.initial_theme]["ttkbs_theme"]
         )
-        
+        # async_run results (table loads, command output) are applied on the Tk thread
+        set_ui_dispatcher(lambda fn: self.root.after(0, fn))
+
         self._set_window_icon()
 
         # Setup window geometry
@@ -204,7 +207,8 @@ class DockerGUI:
             self.root.destroy()
             sys.exit(1)
         
-        # Initialize status
+        # Initialize status (checked off the Tk thread: `docker info` can take seconds)
+        self.docker_status_var.set("Docker Status: Checking…")
         update_docker_status(self.root, self.docker_status_var)
         
         # Auto-select Docker category
