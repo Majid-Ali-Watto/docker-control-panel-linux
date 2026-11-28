@@ -157,6 +157,8 @@ DEFAULT_SETTINGS = {
     "notifications": True,     # desktop notice when a build / pull finishes in the background
     "terminal": "auto",        # terminal emulator for the container terminal ("auto": first installed)
     "legal_accepted": "",      # help/legal.LEGAL_VERSION of the Privacy Policy + Terms the user accepted
+    "auto_cleanup_days": 0,    # prune dangling images + build cache every N days while open (0: off)
+    "last_cleanup": 0.0,       # time.time() of the last automatic cleanup
 }
 
 

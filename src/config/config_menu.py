@@ -6,10 +6,10 @@ Note: Function references will be resolved at import time in the main applicatio
 # Buttons that switch which list is shown (they stay highlighted and can be reloaded in
 # place). Every other button runs an action or opens a dialog.
 VIEW_BUTTONS = {
-    "Containers": {"All", "Running", "Stopped", "Paused"},
-    "Images": {"All", "Used", "Unused", "Dangling"},
+    "Containers": {"All", "Running", "Stopped", "Paused", "Problems"},
+    "Images": {"All", "Used", "Unused", "Dangling", "Check Updates"},
     "Volumes": {"Volumes", "Used", "Unused"},
-    "Networks": {"All Networks"},
+    "Networks": {"All Networks", "Ports"},
     "Compose": {"Projects"},
     "Stats": {"Container Stats", "Docker Disk Usage", "Disk Storage Simple"},
     "System": {"Contexts"},
@@ -26,7 +26,8 @@ def get_menu_structure(
     show_compose_projects, compose_up_from_file, show_containers_with_stats, docker_disk_usage,
     docker_disk_storage_simple,
     show_dangling_images, import_image, registry_login,
-    show_system_info, show_contexts, show_events, show_builders, prune_build_cache
+    show_system_info, show_contexts, show_events, show_builders, prune_build_cache,
+    show_problem_containers, prune_containers, check_image_updates, show_ports,
 ):
     """
     Returns the menu structure with function references.
@@ -44,16 +45,19 @@ def get_menu_structure(
             ("Running", show_running_containers),
             ("Stopped", show_stopped_containers),
             ("Paused", show_paused_containers),
+            ("Problems", show_problem_containers),
             ("Start All", start_all_containers),
             ("Stop All", stop_all_containers),
             ("Restart All", restart_all_containers),
             ("Delete All", delete_all_containers),
+            ("Prune (Stopped)", prune_containers),
         ],
         "Images": [
             ("All", show_images),
             ("Used", show_used_images),
             ("Unused", show_unused_images),
             ("Dangling", show_dangling_images),
+            ("Check Updates", check_image_updates),
             ("Pull", pull_image),
             ("Registry", registry_login),
             ("Search Hub", search_hub),
@@ -76,6 +80,7 @@ def get_menu_structure(
         ],
         "Networks": [
             ("All Networks", show_networks),
+            ("Ports", show_ports),
             ("Create", create_network),
             ("Prune (Unused)", prune_networks),
         ],

@@ -26,14 +26,15 @@ src/
 │   ├── commands.py            # All docker CLI command strings (single source of truth)
 │   └── operations.py          # Core subprocess execution: run_docker_cmd, stream_docker_cmd, show_table_command
 ├── containers/
-│   ├── actions.py             # Bulk container ops (start/stop/restart/delete all)
-│   ├── details.py             # format_container_details: readable state/health/restarts/ports/mounts/env from docker inspect JSON (secret-looking env values hidden)
-│   ├── dialogs.py             # File browser, container terminal, show_logs_window (shared log viewer: containers + Compose)
-│   └── tables.py              # show_all/running/stopped/paused_containers
+│   ├── actions.py             # Bulk container ops (start/stop/restart/delete all), prune_containers (stopped, by age)
+│   ├── details.py             # format_container_details: readable state/health/restarts/ports/mounts/env from docker inspect JSON (secret-looking env values hidden); run_settings / current_limits (inspect → Run dialog values / Limits)
+│   ├── dialogs.py             # File browser, container terminal, show_logs_window (shared log viewer: containers + Compose); run_container_dialog (Run / Duplicate / Recreate) + build_run_command, replace_container_command; update_container_dialog (Limits) + build_update_options; ask_prune_age
+│   ├── health.py              # is_problem / problem_containers; HealthMonitor (every minute: sidebar badge on Containers, notify on newly bad)
+│   └── tables.py              # show_all/running/stopped/paused/problem_containers
 ├── images/
 │   ├── actions.py             # Bulk image ops (prune, delete all)
 │   ├── dialogs.py             # Pull, push, registry login/logout, search Hub, build (with --platform), load, import, vulnerability scan; pull/build status
-│   └── tables.py              # show_images, show_used/unused/dangling_images
+│   └── tables.py              # show_images, show_used/unused/dangling_images, check_image_updates (RepoDigests vs buildx imagetools digest)
 ├── volumes/
 │   ├── actions.py             # Bulk volume ops (prune, delete used/all)
 │   ├── dialogs.py             # Create volume dialog
@@ -41,15 +42,16 @@ src/
 ├── networks/
 │   ├── actions.py             # Bulk network ops (prune)
 │   ├── dialogs.py             # Create network dialog
-│   └── tables.py              # show_networks
+│   └── tables.py              # show_networks, show_ports ('port' table: Open in browser)
 ├── compose/
-│   ├── dialogs.py             # Compose up dialog: pick file(s) or a project folder; remembers them
+│   ├── dialogs.py             # Compose up dialog: pick file(s) or a project folder; remembers them; edit_compose_file_dialog (validated via `-f -` on stdin)
 │   └── tables.py              # show_compose_projects (also lists remembered projects as "not running")
 ├── stats/
 │   ├── dialogs.py             # Disk usage view: Images/Containers/Volumes/Build Cache tabs, each a DisplayManager table
 │   └── tables.py              # show_containers_with_stats (Live Stats, interval button, CPU/MEM trend sparklines), show_docker_disk_storage_simple
 ├── system/
 │   ├── actions.py             # show_system_info (docker version + info), show_builders (buildx), prune_build_cache
+│   ├── cleanup.py             # schedule_cleanup: Settings → Automatic cleanup (image + build-cache prune every N days, last run in settings)
 │   ├── dialogs.py             # Live Docker events window (type / since filters, colour-coded, save)
 │   ├── overview.py            # gather_overview(): CLI path/version, engine, socket/context, init system, container/image counts (feeds the home-page card)
 │   └── tables.py              # show_contexts (rows act through the 'context' table type: Use / Inspect)
@@ -65,7 +67,7 @@ src/
 │   ├── datetime_picker.py     # Calendar + time picker dialog (custom date range From/To)
 │   ├── filter_popup.py        # Dropdown under the toolbar's Filters button (Created range, Apply / Clear filters)
 │   ├── cell_format.py         # format_cell: display-only tidying (dates, sizes, ports, compose files); status_tone: unhealthy / restarting / non-zero exit → row text colour
-│   ├── settings_dialog.py     # Settings: Live Stats interval, container engine, terminal, notifications
+│   ├── settings_dialog.py     # Settings: Live Stats interval, container engine, terminal, notifications, automatic cleanup
 │   ├── popup_menu.py          # PopupMenu: padded, bordered, rounded popup used by the table's right-click menu
 │   ├── table_cells.py         # CellSelection: active table cell (outline + raw value for copying)
 │   ├── landing_page.py        # LandingPage: Docker category home (hero + status, service buttons with tooltips, live "How it works" card, category cards)
@@ -138,7 +140,10 @@ The app must work on every mainstream distribution and on Python 3.8+ (Ubuntu 20
 - **Logs viewer**: `containers.dialogs.show_logs_window(root, title, save_name, fetch_command, follow_command, timestamps=True)` is the one log window (lines, follow via `stream_docker_cmd`, search, save). Containers and Compose projects only differ in the two command builders.
 - **Row status colour**: `DisplayManager._populate` tags rows of any table with a `STATUS` column through `cell_format.status_tone` (`status_bad|warn|ok` foreground tags, set by `apply_status_colors` on every theme change); details, restarts and health come from the Details row action.
 - **System category**: `src/system/` (sidebar "System"): Info, Contexts (a `context` table with Use / Inspect row actions), Events (streaming window), Builders, Prune Build Cache. Contexts do not require the local daemon check.
-- **Notifications**: `utils.notify` (notify-send) fires when a build/pull session finishes (`shared/stream.py`), only while the window is unfocused and enabled in Settings.
+- **Notifications**: `utils.notify` (notify-send) fires when a build/pull session finishes (`shared/stream.py`) and when a container newly becomes a problem (`containers/health.py`), only while the window is unfocused and enabled in Settings.
+- **Background checks**: `DockerGUI.__init__` starts `HealthMonitor` (badge text on the Containers sidebar button; exits by signal 130/137/143 are not problems) and `schedule_cleanup`. Both run docker off the Tk thread and report through `root.after`.
+- **Recreate safety**: `DOCKER_CONTAINER_REPLACE` stops and renames the original to `<name>-old`, removes it only after the new `docker run` succeeds, otherwise renames it back (and restarts it if it was running).
+- **commands.py comments**: every `# …` line there becomes a Commands-tab section header (`help_commands._app_constant_groups`), so do not add explanatory comments between constants.
 - **Terminal launch**: `terminals.launch` uses `clean_subprocess_env()` (re-exported by `utils.py`) to strip snap-injected env vars before calling `subprocess.Popen`, preventing libpthread conflicts.
 - **Streaming sessions**: long-running streaming commands (build, pull) use `_start_stream_session` / `_show_stream_session_window` in `src/shared/stream.py` so the user can close the window and reopen the status later via a dedicated sidebar button.
 
@@ -181,6 +186,6 @@ Add an entry (`{"ttkbs_theme": "<ttkbootstrap theme>"}`) to the `themes` dict in
 python3 -m unittest discover -s tests -t . -v
 ```
 
-`tests/test_home_page.py` (home-page card, tooltips, creator details, shipped images), `tests/test_legal.py` (policy text, markdown sync, first-run acceptance, reader, home links), `tests/test_linux_compat.py` (init systems, service buttons, status, terminals, install prompt, Python 3.8) and `tests/test_buttons.py` (command constants, GUI action wiring) and `tests/test_new_features.py` (settings, keyring/file password storage, engine swap, stdin input, sudo detection, notifications, container details, events, registry, scan, System category, trends) use `unittest.mock` with correct SOC patch targets — no real Docker daemon required. CI (`.github/workflows/ci.yml`) never runs on push or pull request: it is `workflow_dispatch` only. The "Run workflow" form has a `lint` checkbox (`ruff check` — pyflakes errors, see `pyproject.toml` — plus `compileall`), a `tests` checkbox and one checkbox per distribution image. With `tests` ticked, `tests/distro_smoke.sh` runs only on the ticked images. Defaults: ubuntu 20.04 / 22.04 / 24.04, debian 12, fedora, archlinux and alpine on; rockylinux 8 / 9, almalinux 9, amazonlinux 2023, opensuse leap / tumbleweed and void off. Adding an image means a new input and a new entry in the `plan` job's jq mapping.
+`tests/test_home_page.py` (home-page card, tooltips, creator details, shipped images), `tests/test_legal.py` (policy text, markdown sync, first-run acceptance, reader, home links), `tests/test_linux_compat.py` (init systems, service buttons, status, terminals, install prompt, Python 3.8) and `tests/test_buttons.py` (command constants, GUI action wiring) and `tests/test_new_features.py` (settings, keyring/file password storage, engine swap, stdin input, sudo detection, notifications, container details, events, registry, scan, System category, trends) and `tests/test_more_features.py` (limits, duplicate/recreate, image updates, volume backup/restore, compose editor + service actions, health monitor, scheduled cleanup, ports) use `unittest.mock` with correct SOC patch targets — no real Docker daemon required. CI (`.github/workflows/ci.yml`) never runs on push or pull request: it is `workflow_dispatch` only. The "Run workflow" form has a `lint` checkbox (`ruff check` — pyflakes errors, see `pyproject.toml` — plus `compileall`), a `tests` checkbox and one checkbox per distribution image. With `tests` ticked, `tests/distro_smoke.sh` runs only on the ticked images. Defaults: ubuntu 20.04 / 22.04 / 24.04, debian 12, fedora, archlinux and alpine on; rockylinux 8 / 9, almalinux 9, amazonlinux 2023, opensuse leap / tumbleweed and void off. Adding an image means a new input and a new entry in the `plan` job's jq mapping.
 
 **Testing policy**: do not run tests for every image or after every change. Run the unit suite locally when a change warrants it, and run `tests/distro_smoke.sh` only for the specific images the task needs (it needs docker). When starting CI, tick only the options the user asked for — never all images by default, and never trigger it on your own.

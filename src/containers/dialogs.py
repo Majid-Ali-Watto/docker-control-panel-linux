@@ -1,5 +1,5 @@
 """
-Container dialogs: file browser, terminal, logs.
+Container dialogs: file browser, terminal, logs, run / duplicate / recreate, limits, prune.
 """
 
 from src.ui.rounded import stripe_rows
@@ -9,16 +9,25 @@ import threading
 import subprocess
 import os
 import posixpath
+import re
+import shlex
 import tempfile
 
 from src.docker.actions import check_docker_running
 from src.config.config_manager import get_sudo_password
-from src.docker.commands import DOCKER_CONTAINER_LOGS, DOCKER_CONTAINER_LOGS_FOLLOW
+from src.docker.commands import (
+    DOCKER_CONTAINER_LOGS, DOCKER_CONTAINER_LOGS_FOLLOW, DOCKER_RUN_DETACHED, DOCKER_NETWORK_NAMES,
+    DOCKER_CONTAINER_INSPECT, DOCKER_CONTAINER_UPDATE, DOCKER_CONTAINER_REPLACE,
+)
+from src.containers.details import current_limits
 from src.docker.operations import stream_docker_cmd, cancel_stream
 from src.utils import terminals
 from src.utils.utils import run_cmd, clean_subprocess_env, check_terminal_installed, engine
 from src.utils.threads import startThreadForTask
-from src.shared.helpers import _quote, owned_by_user
+from src.shared.helpers import (
+    _quote, owned_by_user, _join_flag_values, _split_csv_lines, _split_lines, _center_dialog,
+    is_error_output,
+)
 
 
 def browse_container_files_dialog(root, display_manager):
@@ -752,3 +761,259 @@ def show_logs_window(root, title, save_name, fetch_command, follow_command, time
 
     fetch_logs()
     logs_window.protocol("WM_DELETE_WINDOW", lambda: (stop_follow(), logs_window.destroy()))
+
+
+# ---- Run / Duplicate / Recreate -------------------------------------------------------------
+
+_RESTART_POLICIES = ["unless-stopped", "always", "on-failure", "no"]
+
+
+def build_run_command(image, name="", restart="unless-stopped", network="", ports=(), envs=(),
+                      volumes=(), command="", extra=""):
+    """The `docker run -d` command for the Run dialog's values. Every value is shell-quoted;
+    `command` and `extra` (more docker flags) are split like a shell would. ValueError when they
+    cannot be parsed."""
+    try:
+        command_args = shlex.split(command or "")
+        extra_args = shlex.split(extra or "")
+    except ValueError as exc:
+        raise ValueError(f"Could not parse the command or extra options: {exc}")
+    return DOCKER_RUN_DETACHED.format(
+        restart_policy=_quote(restart.strip() or "unless-stopped"),
+        name=f" --name {_quote(name.strip())}" if name.strip() else "",
+        ports=_join_flag_values("-p", ports),
+        envs=_join_flag_values("-e", envs),
+        volumes=_join_flag_values("-v", volumes),
+        network=f" --network {_quote(network.strip())}" if network.strip() else "",
+        extra_args="".join(f" {_quote(arg)}" for arg in extra_args),
+        image=f" {_quote(image)}",
+        command="".join(f" {_quote(arg)}" for arg in command_args),
+    )
+
+
+def replace_container_command(old, run_command, was_running):
+    """Recreate `old` with `run_command`: the old container is stopped and renamed out of the way,
+    removed once the new one runs, and renamed back (and restarted if it was running) when the new
+    one fails to start."""
+    backup = f"{old}-old"
+    return DOCKER_CONTAINER_REPLACE.format(
+        old=_quote(old), backup=_quote(backup), run=run_command,
+        restart=f" && docker start {_quote(old)}" if was_running else "")
+
+
+def run_container_dialog(root, image, on_command, initial=None, title="Run Container", action="Run",
+                         note=None):
+    """Run dialog: name, restart policy, network, ports, environment, volumes, command and extra
+    docker flags. `initial` pre-fills it (see details.run_settings); `on_command(command)` gets
+    the finished `docker run` command."""
+    initial = initial or {}
+    dialog = tk.Toplevel(root)
+    dialog.title(title)
+    dialog.transient(root)
+    dialog.grab_set()
+
+    ttk.Label(dialog, text=f"Image: {image}", font=("Arial", 10, "bold")).grid(
+        row=0, column=0, columnspan=2, sticky="w", padx=16, pady=(16, 4))
+    if note:
+        ttk.Label(dialog, text=note, font=("Arial", 9), style="Muted.TLabel", wraplength=600,
+                  justify=tk.LEFT).grid(row=1, column=0, columnspan=2, sticky="w", padx=16, pady=(0, 6))
+
+    name_var = tk.StringVar(value=initial.get("name", ""))
+    restart_var = tk.StringVar(value=initial.get("restart", "unless-stopped"))
+    network_var = tk.StringVar(value=initial.get("network", ""))
+    command_var = tk.StringVar(value=initial.get("command", ""))
+    extra_var = tk.StringVar(value=initial.get("extra", ""))
+
+    def label(row, text, columnspan=1):
+        ttk.Label(dialog, text=text, font=("Arial", 10)).grid(
+            row=row, column=0, columnspan=columnspan, sticky="w", padx=16, pady=(8 if columnspan > 1 else 4, 4))
+
+    label(2, "Container name:")
+    ttk.Entry(dialog, textvariable=name_var, width=42).grid(row=2, column=1, sticky="ew", padx=16, pady=4)
+
+    label(3, "Restart policy:")
+    restart_values = _RESTART_POLICIES + ([restart_var.get()] if restart_var.get() not in _RESTART_POLICIES else [])
+    ttk.Combobox(dialog, textvariable=restart_var, values=restart_values, state="readonly",
+                 width=42).grid(row=3, column=1, sticky="ew", padx=16, pady=4)
+
+    label(4, "Network:")
+    network_box = ttk.Combobox(dialog, textvariable=network_var, values=[""], state="readonly", width=42)
+    network_box.grid(row=4, column=1, sticky="ew", padx=16, pady=4)
+
+    def load_networks():   # off the Tk thread; error text must not turn into network names
+        result = run_cmd(DOCKER_NETWORK_NAMES, sudo=True, sudo_password=get_sudo_password())
+        names = [] if is_error_output(result) else [n for n in result.splitlines() if n.strip()]
+        current = network_var.get()
+        values = [""] + names + ([current] if current and current not in names else [])
+        dialog.after(0, lambda: dialog.winfo_exists() and network_box.config(values=values))
+    startThreadForTask(load_networks)
+
+    def text_box(row, caption, lines):
+        label(row, caption, columnspan=2)
+        box = tk.Text(dialog, height=3, width=50, font=("JetBrains Mono", 9))
+        box.grid(row=row + 1, column=0, columnspan=2, sticky="ew", padx=16, pady=4)
+        box.insert("1.0", "\n".join(lines))
+        return box
+
+    ports_text = text_box(5, "Ports (one per line, e.g. 8080:80):", initial.get("ports", []))
+    env_text = text_box(7, "Environment (KEY=VALUE, one per line):", initial.get("envs", []))
+    volume_text = text_box(9, "Volumes (source:/target):", initial.get("volumes", []))
+
+    label(11, "Command override (optional):")
+    ttk.Entry(dialog, textvariable=command_var, width=42).grid(row=11, column=1, sticky="ew", padx=16, pady=4)
+    label(12, "Extra options (e.g. --memory 512m):")
+    ttk.Entry(dialog, textvariable=extra_var, width=42).grid(row=12, column=1, sticky="ew", padx=16, pady=4)
+
+    dialog.columnconfigure(1, weight=1)
+
+    def on_run():
+        try:
+            command = build_run_command(
+                image, name=name_var.get(), restart=restart_var.get(), network=network_var.get(),
+                ports=_split_csv_lines(ports_text.get("1.0", tk.END)),
+                envs=_split_lines(env_text.get("1.0", tk.END)),
+                volumes=_split_csv_lines(volume_text.get("1.0", tk.END)),
+                command=command_var.get(), extra=extra_var.get())
+        except ValueError as exc:
+            messagebox.showwarning("Invalid Input", str(exc), parent=dialog)
+            return
+        dialog.destroy()
+        on_command(command)
+
+    btn_frame = ttk.Frame(dialog)
+    btn_frame.grid(row=13, column=0, columnspan=2, pady=(12, 16))
+    ttk.Button(btn_frame, text=action, style="primary.TButton", command=on_run, width=12).pack(side=tk.LEFT, padx=5)
+    ttk.Button(btn_frame, text="Cancel", command=dialog.destroy, width=12).pack(side=tk.LEFT, padx=5)
+    dialog.bind("<Escape>", lambda e: dialog.destroy())
+
+    _center_dialog(dialog, min_width=640)
+    return dialog
+
+
+# ---- Limits (docker update) -----------------------------------------------------------------
+
+_MEMORY = re.compile(r"^\d+(\.\d+)?[bkmg]?$", re.IGNORECASE)
+_RESTART = re.compile(r"^(no|always|unless-stopped|on-failure(:\d+)?)$")
+
+
+def build_update_options(restart="", memory="", cpus=""):
+    """The `docker update` flags for the Limits dialog ('' leaves a setting as it is). A memory limit
+    also sets --memory-swap -1 (unlimited swap): docker refuses a memory limit above an existing
+    swap limit otherwise. ValueError naming the first invalid value."""
+    restart, memory, cpus = restart.strip(), memory.strip(), cpus.strip()
+    options = ""
+    if restart:
+        if not _RESTART.match(restart):
+            raise ValueError("Restart policy must be no, always, unless-stopped or on-failure[:N].")
+        options += f" --restart {_quote(restart)}"
+    if memory:
+        if not _MEMORY.match(memory):
+            raise ValueError("Memory must be a size such as 512m or 2g.")
+        options += f" --memory {_quote(memory)} --memory-swap -1"
+    if cpus:
+        try:
+            if float(cpus) <= 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError("CPUs must be a number above 0, such as 1.5.")
+        options += f" --cpus {_quote(cpus)}"
+    return options
+
+
+def update_container_dialog(root, container, name, on_command):
+    """Edit a container's restart policy, memory and CPU limits; the current values are filled in
+    from `docker inspect`. `on_command(command)` gets the `docker update` command."""
+    dialog = tk.Toplevel(root)
+    dialog.title(f"Limits - {name}")
+    dialog.transient(root)
+    dialog.grab_set()
+
+    form = ttk.Frame(dialog)
+    form.pack(padx=20, pady=(18, 6), fill=tk.X)
+    form.columnconfigure(1, weight=1)
+    restart_var, memory_var, cpus_var = tk.StringVar(), tk.StringVar(), tk.StringVar()
+
+    rows = (("Restart policy:", ttk.Combobox(form, textvariable=restart_var, width=24,
+                                              values=_RESTART_POLICIES + ["on-failure:3"])),
+            ("Memory limit:", ttk.Entry(form, textvariable=memory_var, width=26)),
+            ("CPUs:", ttk.Entry(form, textvariable=cpus_var, width=26)))
+    for i, (text, widget) in enumerate(rows):
+        ttk.Label(form, text=text, font=("Arial", 10)).grid(row=i, column=0, sticky="w", pady=4)
+        widget.grid(row=i, column=1, sticky="ew", padx=(12, 0), pady=4)
+    ttk.Label(dialog, text="Sizes such as 512m or 2g; CPUs such as 0.5 or 2. A field left empty is "
+                           "not changed. Setting memory also allows unlimited swap.",
+              font=("Arial", 8), style="Muted.TLabel", wraplength=380, justify=tk.LEFT).pack(padx=20, anchor="w")
+
+    original = {}
+
+    def load_current():
+        result = run_cmd(DOCKER_CONTAINER_INSPECT.format(container=_quote(container)),
+                         sudo=True, sudo_password=get_sudo_password())
+        if is_error_output(result):
+            return
+
+        def fill():
+            if not dialog.winfo_exists():
+                return
+            restart, memory, cpus = current_limits(result)
+            original.update(restart=restart, memory=memory, cpus=cpus)
+            for var, value in ((restart_var, restart), (memory_var, memory), (cpus_var, cpus)):
+                if not var.get():
+                    var.set(value)
+        dialog.after(0, fill)
+    startThreadForTask(load_current)
+
+    def on_save():
+        values = {"restart": restart_var.get(), "memory": memory_var.get(), "cpus": cpus_var.get()}
+        changed = {k: v for k, v in values.items() if v.strip() != original.get(k, "")}
+        try:
+            options = build_update_options(**changed)
+        except ValueError as exc:
+            messagebox.showwarning("Invalid Value", str(exc), parent=dialog)
+            return
+        dialog.destroy()
+        if options:
+            on_command(DOCKER_CONTAINER_UPDATE.format(options=options, container=_quote(container)))
+
+    buttons = ttk.Frame(dialog)
+    buttons.pack(pady=(14, 18))
+    ttk.Button(buttons, text="Apply", style="primary.TButton", command=on_save, width=12).pack(side=tk.LEFT, padx=5)
+    ttk.Button(buttons, text="Cancel", command=dialog.destroy, width=12).pack(side=tk.LEFT, padx=5)
+    dialog.bind("<Escape>", lambda e: dialog.destroy())
+    _center_dialog(dialog, min_width=420)
+    return dialog
+
+
+# ---- Prune stopped containers ---------------------------------------------------------------
+
+PRUNE_AGES = {"Any age": 0, "Older than 1 hour": 1, "Older than 24 hours": 24,
+              "Older than 7 days": 168, "Older than 30 days": 720}
+
+
+def ask_prune_age(parent):
+    """Ask which stopped containers to remove; their minimum age in hours (0: all), or None."""
+    dialog = tk.Toplevel(parent)
+    dialog.title("Prune Stopped Containers")
+    dialog.transient(parent)
+    dialog.grab_set()
+    result = {"hours": None}
+
+    ttk.Label(dialog, text="Remove stopped containers. Running ones are never touched;\n"
+                           "removed containers cannot be recovered.",
+              font=("Arial", 10), justify=tk.LEFT).pack(padx=20, pady=(18, 8), anchor="w")
+    age_var = tk.StringVar(value="Any age")
+    ttk.Combobox(dialog, textvariable=age_var, values=list(PRUNE_AGES), state="readonly",
+                 width=30).pack(padx=20, anchor="w")
+
+    def on_ok():
+        result["hours"] = PRUNE_AGES[age_var.get()]
+        dialog.destroy()
+
+    buttons = ttk.Frame(dialog)
+    buttons.pack(pady=(14, 18))
+    ttk.Button(buttons, text="Prune", style="danger.TButton", command=on_ok, width=12).pack(side=tk.LEFT, padx=5)
+    ttk.Button(buttons, text="Cancel", command=dialog.destroy, width=12).pack(side=tk.LEFT, padx=5)
+    dialog.bind("<Escape>", lambda e: dialog.destroy())
+    _center_dialog(dialog, min_width=380)
+    dialog.wait_window()
+    return result["hours"]

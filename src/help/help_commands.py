@@ -28,6 +28,10 @@ _DISPLAY_OVERRIDES = {
                       "--format '{{.Time}}\\t{{.Type}}\\t{{.Action}}\\t{{.Actor.ID}}\\t{{.Actor.Attributes.name}}'"),
     "DOCKER_LOGIN": "docker login -u <username> --password-stdin [<registry>]",
     "DOCKER_LOGOUT": "docker logout [<registry>]",
+    "DOCKER_CONTAINER_UPDATE": "docker update [--restart <policy>] [--memory <size> --memory-swap -1] [--cpus <n>] <container>",
+    "DOCKER_CONTAINER_PRUNE": "docker container prune -f [--filter until=<hours>h]",
+    "DOCKER_CONTAINER_REPLACE": ("docker stop <old> && docker rename <old> <old>-old && if docker run … <image>; "
+                                 "then docker rm <old>-old; else docker rename <old>-old <old> [&& docker start <old>]; false; fi"),
 }
 
 _DESCRIPTIONS = {
@@ -57,6 +61,8 @@ _DESCRIPTIONS = {
     "DOCKER_PS_IDS_ALL": "IDs of all containers (used by the bulk actions)",
     "DOCKER_PS_IDS_RUNNING": "IDs of running containers",
     "DOCKER_PS_NAMES_ALL": "Names of all containers (network connect / rename dialogs)",
+    "DOCKER_PS_STATUS": "Names and states of all containers, checked every minute for the sidebar health badge",
+    "DOCKER_PS_PORTS": "Published ports of running containers (Networks → Ports)",
     # Stats
     "DOCKER_STATS_NO_STREAM": "One-time CPU / memory / network / block I/O snapshot of running containers (Stats)",
     # Container actions
@@ -83,6 +89,10 @@ _DESCRIPTIONS = {
     "DOCKER_EXEC_LS": "List a folder inside a container (file browser)",
     "DOCKER_CP_FROM": "Copy a file from a container to this machine (file browser)",
     "DOCKER_CP_TO": "Copy a file from this machine into a container (file browser)",
+    "DOCKER_CONTAINER_UPDATE": "Change a container's restart policy, memory and CPU limits (Limits)",
+    "DOCKER_CONTAINER_PRUNE": "Remove stopped containers, optionally only older ones (Containers → Prune)",
+    "DOCKER_CONTAINER_REPLACE": ("Recreate a container with new settings; the old one is kept until the new one "
+                                 "runs and is restored if it fails (Recreate)"),
     # Images
     "DOCKER_IMAGES_ALL": "List images (Images → All)",
     "DOCKER_IMAGES_DANGLING": "List untagged (dangling) images (Images → Dangling)",
@@ -99,6 +109,7 @@ _DESCRIPTIONS = {
     "DOCKER_IMAGE_BUILD": "Build an image from a Dockerfile (Images → Build)",
     "DOCKER_IMAGE_HISTORY": "Show an image's layer history",
     "DOCKER_IMAGE_INSPECT": "Show an image's details (JSON)",
+    "DOCKER_IMAGETOOLS_MANIFEST": "Digest of an image in its registry, compared with the local one (Images → Check Updates)",
     # Volumes
     "DOCKER_VOLUME_LS_IDS": "Names of all volumes",
     "DOCKER_VOLUME_LS_DANGLING": "Names of volumes no container uses",
@@ -109,6 +120,8 @@ _DESCRIPTIONS = {
     "DOCKER_VOLUME_CREATE": "Create a volume (Volumes → Create)",
     "DOCKER_VOLUME_RM": "Remove the selected volume(s)",
     "DOCKER_VOLUME_INSPECT": "Show a volume's details (JSON)",
+    "DOCKER_VOLUME_BACKUP": "Back up a volume to a .tar.gz through a throw-away alpine container (Backup)",
+    "DOCKER_VOLUME_RESTORE": "Replace a volume's contents with a backup archive (Restore)",
     # Networks
     "DOCKER_NETWORK_LS": "List networks (Networks)",
     "DOCKER_NETWORK_NAMES": "Names of all networks (connect dialog)",
@@ -132,6 +145,13 @@ _DESCRIPTIONS = {
     "DOCKER_COMPOSE_LOGS": "Show a project's last log lines",
     "DOCKER_COMPOSE_LOGS_FOLLOW": "Follow a project's logs live (Compose Logs → Follow)",
     "DOCKER_COMPOSE_CONFIG": "Show the final merged Compose configuration",
+    "DOCKER_COMPOSE_CONFIG_CHECK": "Validate an edited compose file before it is saved (Edit File)",
+    "DOCKER_COMPOSE_SERVICE_START": "Start selected services of a project (Services)",
+    "DOCKER_COMPOSE_SERVICE_STOP": "Stop selected services of a project (Services)",
+    "DOCKER_COMPOSE_SERVICE_RESTART": "Restart selected services of a project (Services)",
+    "DOCKER_COMPOSE_SERVICE_SCALE": "Run a service with N containers (Services → Scale)",
+    "DOCKER_COMPOSE_SERVICE_LOGS": "Show one service's last log lines (Services → Logs)",
+    "DOCKER_COMPOSE_SERVICE_LOGS_FOLLOW": "Follow one service's logs live (Services → Logs → Follow)",
     # Inspect
     "DOCKER_INSPECT_IMAGE": "Get the image ID a container was created from",
     "DOCKER_INSPECT_MOUNTS": "Get a container's mounts as JSON (used to find its volumes)",

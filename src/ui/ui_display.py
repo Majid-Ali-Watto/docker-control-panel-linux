@@ -64,7 +64,7 @@ class DisplayManager:
         # "Back" bar shown above text output when a table view can be restored
         self._back_bar = ttk.Frame(output_container)
         ttk.Button(self._back_bar, text="← Back", style="secondary.TButton",
-                   command=self.refresh_view).pack(side=tk.LEFT, padx=10, pady=(5, 0))
+                   command=self.refresh_view).pack(side=tk.LEFT, padx=10, pady=(5, 8))
 
         # Row-action buttons wrap onto extra lines instead of running off-screen
         self._visible_action_buttons = []
@@ -463,12 +463,12 @@ class DisplayManager:
     _ACTION_LAYOUT = {
         'container': ['start', 'stop', 'restart', 'pause', 'unpause', 'rename',
                       'delete', 'terminal', 'logs', 'details', 'top', 'diff', 'inspect_container',
-                      'commit', 'export', 'browse_files'],
+                      'limits', 'duplicate', 'recreate', 'commit', 'export', 'browse_files'],
         'container_stats': ['start', 'stop', 'restart', 'pause', 'unpause',
-                            'delete', 'terminal', 'logs', 'details', 'top', 'inspect_container'],
-        'image': ['delete_image', 'push_image', 'run', 'stop_using', 'tag_image',
+                            'delete', 'terminal', 'logs', 'details', 'top', 'inspect_container', 'limits'],
+        'image': ['delete_image', 'push_image', 'run', 'update_image', 'stop_using', 'tag_image',
                   'save_image', 'scan_image', 'inspect_image', 'history_image'],
-        'volume': ['delete_volume', 'inspect_volume'],
+        'volume': ['delete_volume', 'inspect_volume', 'backup_volume', 'restore_volume'],
         'network': ['delete_network', 'inspect_network', 'connect_network', 'disconnect_network'],
         'disk_images': ['delete_image', 'scan_image', 'inspect_image', 'history_image'],
         'disk_containers': ['start', 'stop', 'restart', 'pause', 'unpause', 'delete', 'details',
@@ -476,7 +476,10 @@ class DisplayManager:
         'disk_volumes': ['delete_volume', 'inspect_volume'],
         'compose': ['compose_up', 'compose_up_build', 'compose_build', 'compose_pull',
                     'compose_restart', 'compose_stop', 'compose_down', 'compose_down_volumes',
-                    'compose_logs', 'compose_services', 'compose_inspect'],
+                    'compose_logs', 'compose_services', 'compose_inspect', 'compose_edit'],
+        'compose_service': ['service_start', 'service_stop', 'service_restart', 'service_scale',
+                            'service_logs'],
+        'port': ['open_port'],
         'context': ['use_context', 'inspect_context'],
     }
     # Actions that operate on exactly one row (they prompt, open a window, or show one item)
@@ -485,7 +488,9 @@ class DisplayManager:
         'details', 'top', 'diff', 'export', 'scan_image', 'use_context', 'inspect_context',
         'push_image', 'tag_image', 'save_image', 'inspect_image', 'history_image',
         'inspect_volume', 'inspect_network', 'connect_network', 'disconnect_network',
-        'compose_logs', 'compose_services', 'compose_inspect',
+        'compose_logs', 'compose_services', 'compose_inspect', 'compose_edit',
+        'limits', 'duplicate', 'recreate', 'backup_volume', 'restore_volume',
+        'service_scale', 'service_logs', 'open_port',
     }
 
     def update_action_buttons(self):
@@ -541,6 +546,7 @@ class DisplayManager:
         'disk_images': 'inspect_image', 'volume': 'inspect_volume',
         'disk_volumes': 'inspect_volume', 'network': 'inspect_network',
         'compose': 'compose_services', 'context': 'inspect_context',
+        'compose_service': 'service_logs', 'port': 'open_port',
     }
 
     def _on_double_click(self, event):

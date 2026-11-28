@@ -1,6 +1,6 @@
 # Terms of Use — Docker Control Panel
 
-_Last updated: 30 October 2026 (version 2026-10-30)_
+_Last updated: 29 November 2026 (version 2026-11-29)_
 
 These terms apply to Docker Control Panel, a graphical front end for Docker on Linux. By installing or using it you agree to them. If you do not agree, do not use it (the app asks you to accept on first start and exits if you decline).
 

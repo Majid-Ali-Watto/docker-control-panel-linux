@@ -10,6 +10,7 @@ from tkinter import ttk, messagebox
 from src.config.config_manager import get_setting, set_setting, password_storage
 from src.shared.helpers import _center_dialog
 from src.stats.tables import _INTERVALS
+from src.system.cleanup import CLEANUP_CHOICES
 from src.utils.utils import installed_terminals, docker_needs_sudo
 
 _ENGINES = ("docker", "podman")
@@ -31,6 +32,8 @@ def settings_dialog(root):
     engine_var = tk.StringVar(value=get_setting("engine"))
     notify_var = tk.BooleanVar(value=get_setting("notifications"))
     terminal_var = tk.StringVar(value=get_setting("terminal"))
+    days = get_setting("auto_cleanup_days")
+    cleanup_var = tk.StringVar(value=next((k for k, v in CLEANUP_CHOICES.items() if v == days), "Off"))
 
     def row(index, label, widget, hint=None):
         ttk.Label(form, text=label, font=("Arial", 10)).grid(row=index * 2, column=0, sticky="w", pady=(8, 0))
@@ -52,10 +55,14 @@ def settings_dialog(root):
                      values=["auto"] + installed_terminals()),
         "Emulator used by the Container Terminal action (auto: first one installed).")
 
-    notify_check = ttk.Checkbutton(form, variable=notify_var, text="Notify when a build or pull finishes")
+    notify_check = ttk.Checkbutton(form, variable=notify_var,
+                                   text="Notify when a build or pull finishes or a container turns unhealthy")
     row(3, "Notifications:", notify_check,
         "Only while the window is not focused." if shutil.which("notify-send")
         else "notify-send is not installed (sudo apt install libnotify-bin), so no notices are shown.")
+    row(4, "Automatic cleanup:",
+        ttk.Combobox(form, textvariable=cleanup_var, state="readonly", width=24, values=list(CLEANUP_CHOICES)),
+        "While the app is open, remove dangling images and the unused build cache this often.")
 
     storage = ttk.Frame(dialog)
     storage.pack(padx=20, pady=(10, 0), fill=tk.X)
@@ -73,6 +80,7 @@ def settings_dialog(root):
         set_setting("engine", engine_var.get())
         set_setting("notifications", bool(notify_var.get()))
         set_setting("terminal", terminal_var.get())
+        set_setting("auto_cleanup_days", CLEANUP_CHOICES[cleanup_var.get()])
         dialog.destroy()
         if engine_var.get() != previous_engine:
             messagebox.showinfo("Settings", "Relaunch the app so every screen uses the new container engine.",

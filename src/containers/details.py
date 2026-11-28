@@ -5,6 +5,7 @@ networks, mounts and environment.
 
 import json
 import re
+import shlex
 
 _NO_TIME = "0001-01-01T00:00:00Z"
 _SECRET_WORDS = ("PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "TOKEN", "APIKEY", "CREDENTIAL")
@@ -143,3 +144,88 @@ def format_container_details(inspect_text):
     lines += _section("ENVIRONMENT  (secret-looking values hidden — use Inspect for the raw output)",
                       _environment(config))
     return "\n".join(lines)
+
+
+def _first_object(text):
+    try:
+        data = json.loads(str(text or ""))
+    except ValueError:
+        return {}
+    if isinstance(data, list):
+        data = data[0] if data else {}
+    return data if isinstance(data, dict) else {}
+
+
+_ANONYMOUS_VOLUME = re.compile(r"^[0-9a-f]{64}$")
+
+
+def run_settings(container_json, image_json="", keep_anonymous_volumes=False):
+    """The `docker run` settings of a container (from `docker inspect`) for the Run dialog, so it
+    can be duplicated or recreated: name, restart policy, ports, environment, volumes, network,
+    command and the common extra flags (limits, privileged, capabilities). Environment and command
+    the image already sets (`image_json`: `docker image inspect`) are left out. Anonymous volumes
+    are only kept when the new container replaces the old one; a copy would share their data."""
+    container = _first_object(container_json)
+    image_config = _first_object(image_json).get("Config") or {}
+    config = container.get("Config") or {}
+    host = container.get("HostConfig") or {}
+
+    policy = host.get("RestartPolicy") or {}
+    restart = policy.get("Name") or "no"
+    if restart == "on-failure" and policy.get("MaximumRetryCount"):
+        restart = f"on-failure:{policy['MaximumRetryCount']}"
+
+    ports = []
+    for container_port, bindings in sorted((host.get("PortBindings") or {}).items()):
+        target = container_port[:-4] if container_port.endswith("/tcp") else container_port
+        for binding in bindings or [{}]:
+            host_ip, host_port = binding.get("HostIp") or "", binding.get("HostPort") or ""
+            ports.append(":".join(part for part in (host_ip, host_port, target) if part))
+
+    volumes = []
+    for mount in container.get("Mounts") or []:
+        kind, source = mount.get("Type"), mount.get("Source") if mount.get("Type") == "bind" else mount.get("Name")
+        if kind not in ("bind", "volume") or not source or not mount.get("Destination"):
+            continue
+        if kind == "volume" and _ANONYMOUS_VOLUME.match(source) and not keep_anonymous_volumes:
+            continue
+        volumes.append(f"{source}:{mount['Destination']}" + ("" if mount.get("RW", True) else ":ro"))
+
+    image_env = set(image_config.get("Env") or [])
+    network = host.get("NetworkMode") or ""
+    cmd = config.get("Cmd") or []
+    extra = []
+    if host.get("Memory"):
+        extra += ["--memory", str(host["Memory"])]
+    if host.get("NanoCpus"):
+        extra += ["--cpus", f"{host['NanoCpus'] / 1e9:g}"]
+    if host.get("Privileged"):
+        extra.append("--privileged")
+    for capability in host.get("CapAdd") or []:
+        extra += ["--cap-add", str(capability)]
+
+    return {
+        "image": config.get("Image") or container.get("Image", ""),
+        "name": str(container.get("Name", "")).lstrip("/"),
+        "restart": restart,
+        "ports": ports,
+        "envs": [e for e in config.get("Env") or [] if e not in image_env],
+        "volumes": volumes,
+        "network": "" if network in ("default", "bridge") else network,
+        "command": "" if cmd == (image_config.get("Cmd") or []) else shlex.join(str(c) for c in cmd),
+        "extra": shlex.join(extra),
+        "running": bool((container.get("State") or {}).get("Running")),
+    }
+
+
+def current_limits(container_json):
+    """(restart policy, memory, cpus) of a container, as typed in the Limits dialog ('' = none)."""
+    settings = run_settings(container_json)
+    host = _first_object(container_json).get("HostConfig") or {}
+    memory = host.get("Memory") or 0
+    for unit, size in (("g", 1 << 30), ("m", 1 << 20), ("k", 1 << 10)):
+        if memory and memory % size == 0:
+            memory = f"{memory // size}{unit}"
+            break
+    cpus = host.get("NanoCpus") or 0
+    return settings["restart"], str(memory or ""), f"{cpus / 1e9:g}" if cpus else ""

@@ -14,8 +14,8 @@ import os
 
 from src.help.help_creator import APP_NAME, CREATOR_EMAIL, CREATOR_NAME
 
-LEGAL_VERSION = "2026-10-30"
-LAST_UPDATED = "30 October 2026"
+LEGAL_VERSION = "2026-11-29"
+LAST_UPDATED = "29 November 2026"
 
 # A section body is a list of paragraphs; a paragraph starting with "- " is a bullet.
 DOCUMENTS = {
@@ -30,7 +30,8 @@ DOCUMENTS = {
             ("What is stored on your computer", [
                 "The app keeps one small settings file, ~/.docker-gui/config.json, readable only by you "
                 "(mode 0600). It holds:",
-                "- your theme and settings (Live Stats interval, container engine, terminal, notifications);",
+                "- your theme and settings (Live Stats interval, container engine, terminal, notifications, "
+                "automatic cleanup, and when the last automatic cleanup ran);",
                 "- the paths of the Compose files you started, so those projects stay listed;",
                 "- which version of this Privacy Policy and the Terms of Use you accepted.",
                 "Your sudo password, if you choose to let the app remember it, is kept in the desktop keyring "
@@ -50,6 +51,10 @@ DOCUMENTS = {
                 "- Docker itself talks to registries when you pull, push, search or log in (Docker Hub or "
                 "any registry you name). That traffic is between Docker and the registry and follows the "
                 "registry's own policy.",
+                "- Images → Check Updates asks the registry of each tagged image for that tag's current "
+                "digest (through docker buildx). It runs only when you click it.",
+                "- Volume Backup and Restore run a throw-away alpine container, so Docker downloads the "
+                "alpine image from Docker Hub the first time if it is not already present.",
                 "- When you search Docker Hub from the Pull dialog, the app asks Docker Hub's public API "
                 "(hub.docker.com) for the size of each result, one request per result. A request contains "
                 "the image name and, like any web request, your IP address.",

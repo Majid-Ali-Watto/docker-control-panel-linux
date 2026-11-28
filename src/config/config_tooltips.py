@@ -30,12 +30,15 @@ CATEGORY_TOOLTIPS = {
         "Stop All": "Gracefully stop all running containers",
         "Restart All": "Restart all running containers",
         "Delete All": "Force-remove ALL containers (running and stopped)",
+        "Problems": "Containers that need a look: unhealthy, restarting, dead or exited with an error code\n(not those stopped by docker stop / a signal)",
+        "Prune (Stopped)": "Remove stopped containers, optionally only those older than a chosen age",
     },
     "Images": {
         "All": "Show all pulled Docker images",
         "Used": "Show images currently in use by at least one container",
         "Unused": "Show images not attached to any container (safe to delete)",
         "Dangling": "Show untagged images left behind by rebuilds (what Prune removes)",
+        "Check Updates": "Ask each image's registry whether its tag has a newer build\n(needs docker buildx; counts toward Docker Hub's pull limit)",
         "Registry": "Log in to or out of Docker Hub or a private registry, and see where you are logged in",
         "Import": "Create an image from a container export (Containers → Export)",
         "Pull": "Download a new image from Docker Hub\n(e.g. nginx:latest, ubuntu:22.04)",
@@ -60,6 +63,7 @@ CATEGORY_TOOLTIPS = {
         "All Networks": "Show all Docker networks with driver and scope details",
         "Create": "Create a new bridge, overlay, or host-style Docker network",
         "Prune (Unused)": "Delete unused Docker networks",
+        "Ports": "Every host port published by a running container, with a button to open it in the browser",
     },
     "Compose": {
         "Projects": "Show Docker Compose projects detected by Docker",
@@ -82,7 +86,7 @@ CATEGORY_TOOLTIPS = {
 SIDEBAR_BOTTOM_TOOLTIPS = {
     "change_password": "Change or update the saved sudo password",
     "delete_password": "Remove the saved sudo password from disk",
-    "settings": "Refresh interval, container engine, notifications and terminal",
+    "settings": "Refresh interval, container engine, notifications, terminal and automatic cleanup",
     "relaunch_app": "Restart the application\n(useful after installing Docker or changing settings)",
 }
 
@@ -131,4 +135,17 @@ ACTION_TOOLTIPS = {
     "compose_logs": "Show recent logs for the selected compose project",
     "compose_services": "List services/containers for the selected compose project",
     "compose_inspect": "Show the rendered config for the selected compose project",
+    "container_limits": "Change the restart policy, memory and CPU limits of the selected container (docker update)",
+    "duplicate_container": "Create another container with the selected one's settings (edit them first)",
+    "recreate_container": "Replace the selected container with a new one: change ports, environment or volumes; the original is restored if the new one fails",
+    "update_image": "Pull the selected image tag(s) again; containers keep the old image until recreated",
+    "backup_volume": "Save the selected volume's files to a .tar.gz (stop containers using it for a consistent copy)",
+    "restore_volume": "Replace the selected volume's files with a .tar.gz backup",
+    "compose_edit": "Edit the project's compose file, check it with docker compose config, save and start it",
+    "service_start": "Start the selected service(s) of this project",
+    "service_stop": "Stop the selected service(s) of this project",
+    "service_restart": "Restart the selected service(s) of this project",
+    "service_scale": "Run the selected service with a chosen number of containers",
+    "service_logs": "Show and follow the logs of the selected service",
+    "open_port": "Open the selected port in the browser (http)",
 }

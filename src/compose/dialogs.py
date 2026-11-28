@@ -1,5 +1,5 @@
 """
-Compose dialogs: compose up from files or a project folder.
+Compose dialogs: compose up from files or a project folder; edit a project's compose file.
 """
 
 import os
@@ -10,8 +10,8 @@ from tkinter import ttk, messagebox, filedialog
 from src.docker.actions import check_docker_running
 from src.config.config_manager import get_sudo_password, load_compose_projects, save_compose_project
 from src.docker.operations import run_docker_cmd
-from src.docker.commands import DOCKER_COMPOSE_UP, DOCKER_COMPOSE_UP_BUILD
-from src.shared.helpers import _join_flag_values, _center_dialog, _ERROR_HINTS
+from src.docker.commands import DOCKER_COMPOSE_UP, DOCKER_COMPOSE_UP_BUILD, DOCKER_COMPOSE_CONFIG_CHECK
+from src.shared.helpers import _join_flag_values, _center_dialog, _ERROR_HINTS, _quote, is_error_output
 from src.utils.threads import startThreadForTask
 from src.utils.utils import run_cmd
 
@@ -183,3 +183,140 @@ def compose_up_from_file_dialog(root, show_text_output_callback, refresh_callbac
         startThreadForTask(task)
 
     _run_compose_up()
+
+
+def compose_check_command(files, edited):
+    """`docker compose config --quiet` for `files` with `edited` read from stdin (`-f -`) instead of
+    from disk, so an edit is validated before it is saved. Relative paths in the files resolve
+    against the first file's folder, as they would for `compose up`."""
+    args = " ".join(f"-f {'-' if f == edited else _quote(f)}" for f in files)
+    return DOCKER_COMPOSE_CONFIG_CHECK.format(project_dir=_quote(os.path.dirname(files[0])), files=args)
+
+
+def edit_compose_file_dialog(root, files, on_up=None):
+    """Edit one of a project's compose files: Validate (docker compose config), Save, and Save & Up
+    (`on_up()` starts the project). Saving an invalid file asks first; closing with unsaved
+    changes asks too."""
+    files = [f for f in files if f]
+    if not files:
+        return None
+    dialog = tk.Toplevel(root)
+    dialog.title("Edit Compose File")
+    dialog.geometry("900x640")
+    dialog.transient(root)
+
+    top = ttk.Frame(dialog)
+    top.pack(fill=tk.X, padx=12, pady=(12, 6))
+    ttk.Label(top, text="File:", font=("Arial", 10)).pack(side=tk.LEFT)
+    file_var = tk.StringVar(value=files[0])
+    picker = ttk.Combobox(top, textvariable=file_var, values=files, state="readonly", width=80)
+    picker.pack(side=tk.LEFT, padx=8, fill=tk.X, expand=True)
+
+    text = tk.Text(dialog, wrap=tk.NONE, undo=True, font=("JetBrains Mono", 10))
+    text.pack(fill=tk.BOTH, expand=True, padx=12)
+    status = ttk.Label(dialog, text="", font=("Arial", 9), style="Muted.TLabel", wraplength=860, justify=tk.LEFT)
+    status.pack(fill=tk.X, padx=12, pady=(6, 0))
+    state = {"path": None, "mtime": None}
+
+    def set_status(message, style="Muted.TLabel"):
+        if dialog.winfo_exists():
+            status.configure(text=message, style=style)
+
+    def load(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                content = f.read()
+            state["mtime"] = os.path.getmtime(path)
+        except OSError as exc:
+            messagebox.showerror("Edit Compose File", f"Could not read {path}:\n{exc}", parent=dialog)
+            return False
+        state["path"] = path
+        text.delete("1.0", tk.END)
+        text.insert("1.0", content)
+        text.edit_reset()
+        text.edit_modified(False)
+        set_status(f"Editing {path}")
+        return True
+
+    def confirm_discard():
+        return not text.edit_modified() or messagebox.askyesno(
+            "Unsaved Changes", "Discard the changes to this file?", parent=dialog)
+
+    def on_pick(_event=None):
+        if file_var.get() == state["path"]:
+            return
+        if confirm_discard():
+            load(file_var.get())
+        else:
+            file_var.set(state["path"])
+    picker.bind("<<ComboboxSelected>>", on_pick)
+
+    def validate(then=None):
+        """Check the text off the Tk thread; then(valid, output) runs on the Tk thread."""
+        content, path = text.get("1.0", "end-1c"), state["path"]
+        set_status("Checking…")
+
+        def task():
+            result = run_cmd(compose_check_command(files, path), sudo=True,
+                             sudo_password=get_sudo_password(), input_text=content)
+            valid = not is_error_output(result)
+
+            def done():
+                if not dialog.winfo_exists():
+                    return
+                set_status("✔ Valid compose file" if valid else f"✖ {str(result).strip() or 'Invalid file'}",
+                           "Success.TLabel" if valid else "Danger.TLabel")
+                if then:
+                    then(valid, result)
+            dialog.after(0, done)
+        startThreadForTask(task)
+
+    def write():
+        path = state["path"]
+        try:
+            if state["mtime"] is not None and os.path.getmtime(path) != state["mtime"] and not messagebox.askyesno(
+                    "File Changed", f"{path} was changed outside the app since it was opened.\n"
+                                    "Overwrite it?", parent=dialog):
+                return False
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text.get("1.0", "end-1c"))
+            state["mtime"] = os.path.getmtime(path)
+        except OSError as exc:
+            messagebox.showerror("Edit Compose File", f"Could not save {path}:\n{exc}", parent=dialog)
+            return False
+        text.edit_modified(False)
+        return True
+
+    def save(and_up=False):
+        def after_check(valid, _result):
+            if not valid and not messagebox.askyesno(
+                    "Invalid File", "Docker Compose rejects this file (see the message below the editor).\n"
+                                    "Save it anyway?", parent=dialog):
+                return
+            if not write():
+                return
+            set_status(f"✔ Saved {state['path']}", "Success.TLabel")
+            if and_up and on_up and valid:
+                dialog.destroy()
+                on_up()
+        validate(after_check)
+
+    def close():
+        if confirm_discard():
+            dialog.destroy()
+
+    buttons = ttk.Frame(dialog)
+    buttons.pack(pady=(8, 12))
+    ttk.Button(buttons, text="✔ Validate", style="secondary.TButton", command=validate, width=12).pack(side=tk.LEFT, padx=5)
+    ttk.Button(buttons, text="💾 Save", style="primary.TButton", command=save, width=12).pack(side=tk.LEFT, padx=5)
+    if on_up:
+        ttk.Button(buttons, text="▶ Save & Up", style="success.TButton",
+                   command=lambda: save(and_up=True), width=12).pack(side=tk.LEFT, padx=5)
+    ttk.Button(buttons, text="Close", command=close, width=12).pack(side=tk.LEFT, padx=5)
+    dialog.protocol("WM_DELETE_WINDOW", close)
+    dialog.bind("<Control-s>", lambda e: save())
+
+    if not load(files[0]):
+        dialog.destroy()
+        return None
+    return dialog

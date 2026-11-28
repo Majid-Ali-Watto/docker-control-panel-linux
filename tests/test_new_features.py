@@ -889,7 +889,7 @@ class TestSystemCategory(_Base):
 
     def test_menu_has_the_system_buttons(self):
         from src.config.config_menu import get_menu_structure, VIEW_BUTTONS
-        menu = get_menu_structure(*[MagicMock() for _ in range(46)])
+        menu = get_menu_structure(*[MagicMock() for _ in range(50)])
         self.assertEqual([label for label, _ in menu["System"]],
                          ["Info", "Contexts", "Events", "Builders", "Prune Build Cache"])
         self.assertIn("Dangling", [label for label, _ in menu["Images"]])
@@ -901,7 +901,7 @@ class TestSystemCategory(_Base):
     def test_every_button_has_a_tooltip(self):
         from src.config.config_menu import get_menu_structure
         from src.config.config_tooltips import CATEGORY_TOOLTIPS, SIDEBAR_TOOLTIPS
-        menu = get_menu_structure(*[MagicMock() for _ in range(46)])
+        menu = get_menu_structure(*[MagicMock() for _ in range(50)])
         self.assertIn("System", SIDEBAR_TOOLTIPS)
         for category in ("System", "Images"):
             for label, _ in menu[category]:
@@ -966,7 +966,7 @@ class TestSettingsDialog(_ConfigDir, _Base):
             sd.settings_dialog(self.root)
             dialog = [w for w in self.root.winfo_children() if w.winfo_class() == "Toplevel"][-1]
             combos = [w for w in _walk(dialog) if isinstance(w, ttk.Combobox)]
-            interval, engine, terminal = combos
+            interval, engine, terminal, _cleanup = combos
             interval.set("5s")
             engine.set("podman")
             terminal.set("xterm")

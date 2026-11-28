@@ -43,7 +43,9 @@ from src.config.config_menu import get_menu_structure, VIEW_BUTTONS
 
 # Import utility modules
 from src.utils import terminals
-from src.utils.utils import check_docker_installed, is_docker_running, check_terminal_installed, docker_needs_sudo
+from src.utils.utils import (
+    check_docker_installed, is_docker_running, check_terminal_installed, docker_needs_sudo, notify,
+)
 from src.config.config_manager import (
     has_saved_password, load_selected_theme, save_selected_theme, password_storage,
 )
@@ -74,15 +76,20 @@ from src.docker.actions import (
 )
 from src.containers.actions import (
     start_all_containers, stop_all_containers, restart_all_containers, delete_all_containers,
+    prune_containers,
 )
 from src.containers.tables import (
     show_running_containers, show_all_containers, show_stopped_containers, show_paused_containers,
+    show_problem_containers,
 )
+from src.containers.health import HealthMonitor
 from src.containers.dialogs import (
     open_container_terminal_dialog, view_container_logs_dialog,
 )
 from src.images.actions import delete_all_images, prune_images
-from src.images.tables import show_images, show_unused_images, show_used_images, show_dangling_images
+from src.images.tables import (
+    show_images, show_unused_images, show_used_images, show_dangling_images, check_image_updates,
+)
 from src.images.dialogs import (
     pull_image_dialog, push_image_dialog, search_hub_dialog, build_image_dialog,
     reopen_latest_build_status_window, reopen_latest_pull_status_window, load_image_dialog,
@@ -92,7 +99,7 @@ from src.volumes.actions import prune_volumes, delete_used_volumes, delete_all_v
 from src.volumes.tables import show_volumes, show_used_volumes, show_unused_volumes
 from src.volumes.dialogs import create_volume_dialog
 from src.networks.actions import prune_networks
-from src.networks.tables import show_networks
+from src.networks.tables import show_networks, show_ports
 from src.networks.dialogs import create_network_dialog
 from src.compose.tables import show_compose_projects
 from src.compose.dialogs import compose_up_from_file_dialog
@@ -101,6 +108,7 @@ from src.stats.dialogs import docker_disk_usage_view
 from src.system.actions import show_system_info, show_builders, prune_build_cache
 from src.system.dialogs import events_dialog
 from src.system.tables import show_contexts
+from src.system.cleanup import schedule_cleanup
 from src.ui.settings_dialog import settings_dialog
 from src.shared.context_menus import setup_table_context_menu, setup_text_context_menu
 from src.shared.item_actions import create_selected_item_actions
@@ -201,6 +209,26 @@ class DockerGUI:
         
         # Auto-select Docker category
         self.select_initial_category()
+
+        # Background checks: problem containers (sidebar badge + notice), scheduled cleanup
+        self.health_monitor = HealthMonitor(self.root, self._on_container_health)
+        self.health_monitor.start()
+        schedule_cleanup(self.root, self._on_auto_cleanup)
+
+    def _on_container_health(self, problems, newly_bad):
+        """Badge the sidebar's Containers button with the number of problem containers."""
+        btn = self.sidebar_buttons.get("Containers")
+        if btn is not None and btn.winfo_exists():
+            btn.configure(text=f" Containers  ⚠ {len(problems)}" if problems else " Containers")
+        if newly_bad:
+            notify("Container needs attention",
+                   "\n".join(f"{name}: {problems[name]}" for name in newly_bad[:5]), self.root)
+
+    def _on_auto_cleanup(self, ok, output):
+        if ok:
+            self.display_manager.set_status("✔ Automatic cleanup removed dangling images and build cache", "success")
+        else:
+            self.display_manager.set_status("✖ Automatic cleanup failed — run Images → Prune to see why", "error")
     
     def _landing_action(self, callback):
         """Run a Docker service action from the landing page; its output gets a Back button."""
@@ -400,6 +428,10 @@ class DockerGUI:
             lambda: events_dialog(self.root),
             lambda: show_builders(self.display_manager.show_text_output, self.show_loading),
             lambda: prune_build_cache(self.display_manager.show_text_output, self.root, self.show_loading),
+            lambda: show_problem_containers(self.display_manager.show_table, self.show_loading),
+            lambda: prune_containers(self.display_manager.show_text_output, self.root, self.show_loading),
+            lambda: check_image_updates(self.display_manager.show_table, self.show_loading),
+            lambda: show_ports(self.display_manager.show_table, self.show_loading),
         )
         
         self.menu_structure = menu_structure

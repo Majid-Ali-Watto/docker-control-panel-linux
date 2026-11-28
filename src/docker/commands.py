@@ -3,7 +3,7 @@ Docker Commands Constants
 Centralized location for all Docker CLI commands used in the application.
 """
 
-# 72 command templates for various Docker operations, categorized by functionality.
+# Command templates for various Docker operations, categorized by functionality.
 
 # System commands
 DOCKER_DISK_STORAGE_SIMPLE = "docker system df"
@@ -35,6 +35,8 @@ DOCKER_PS_IDS_ALL = "docker ps -aq"
 DOCKER_PS_IDS_RUNNING = "docker ps -q"
 DOCKER_PS_IDS_BY_VOLUME = "docker ps -aq --filter volume={volume}"
 DOCKER_PS_NAMES_ALL = "docker ps -a --format '{{.Names}}'"
+DOCKER_PS_STATUS = "docker ps -a --format '{{.Names}}\t{{.Status}}'"
+DOCKER_PS_PORTS = "docker ps --format '{{.ID}}\t{{.Names}}\t{{.Ports}}'"
 
 # Container stats
 DOCKER_STATS_NO_STREAM = "docker stats --no-stream --format '{{.ID}}\t{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}\t{{.PIDs}}' $(docker ps -q)"
@@ -63,6 +65,10 @@ DOCKER_CONTAINER_EXPORT = "docker export -o {output_file} {container}"
 DOCKER_EXEC_LS = "docker exec {container} ls -la {path}"
 DOCKER_CP_FROM = "docker cp {container}:{src} {dest}"
 DOCKER_CP_TO = "docker cp {src} {container}:{dest}"
+DOCKER_CONTAINER_UPDATE = "docker update{options} {container}"
+DOCKER_CONTAINER_PRUNE = "docker container prune -f{filters}"
+DOCKER_CONTAINER_REPLACE = ("docker stop {old} && docker rename {old} {backup} && "
+                            "if {run}; then docker rm {backup}; else docker rename {backup} {old}{restart}; false; fi")
 
 # Image commands
 DOCKER_IMAGES_ALL = "docker images --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}\t{{.CreatedAt}}'"
@@ -80,6 +86,7 @@ DOCKER_SCOUT_CVES = "docker scout cves {image}"
 DOCKER_IMAGE_BUILD = "docker build {tag}{dockerfile}{build_args}{context}"
 DOCKER_IMAGE_HISTORY = "docker history {image}"
 DOCKER_IMAGE_INSPECT = "docker image inspect {image}"
+DOCKER_IMAGETOOLS_MANIFEST = "docker buildx imagetools inspect --format '{{{{json .Manifest}}}}' {image}"
 
 # Volume commands
 DOCKER_VOLUME_LS_IDS = "docker volume ls -q"
@@ -90,6 +97,9 @@ DOCKER_VOLUME_RM_ALL_SAFE = "docker volume rm $(docker volume ls -q) 2>/dev/null
 DOCKER_VOLUME_CREATE = "docker volume create {name}"
 DOCKER_VOLUME_RM = "docker volume rm {volumes}"
 DOCKER_VOLUME_INSPECT = "docker volume inspect {volume}"
+DOCKER_VOLUME_BACKUP = "docker run --rm -v {volume}:/volume:ro -v {backup_dir}:/backup alpine tar czf /backup/{archive} -C /volume ."
+DOCKER_VOLUME_RESTORE = ("docker run --rm -v {volume}:/volume -v {archive}:/backup.tar.gz:ro alpine "
+                         "sh -c 'find /volume -mindepth 1 -delete && tar xzf /backup.tar.gz -C /volume'")
 
 # Network commands
 DOCKER_NETWORK_LS = "docker network ls --format '{{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}\t{{.CreatedAt}}'"
@@ -115,6 +125,13 @@ DOCKER_COMPOSE_RESTART = "docker compose {files} restart"
 DOCKER_COMPOSE_LOGS = "docker compose {files} logs --tail {lines}"
 DOCKER_COMPOSE_LOGS_FOLLOW = "docker compose {files} logs --tail {lines} --follow"
 DOCKER_COMPOSE_CONFIG = "docker compose {files} config"
+DOCKER_COMPOSE_CONFIG_CHECK = "docker compose --project-directory {project_dir} {files} config --quiet"
+DOCKER_COMPOSE_SERVICE_START = "docker compose {files} start {services}"
+DOCKER_COMPOSE_SERVICE_STOP = "docker compose {files} stop {services}"
+DOCKER_COMPOSE_SERVICE_RESTART = "docker compose {files} restart {services}"
+DOCKER_COMPOSE_SERVICE_SCALE = "docker compose {files} up -d --no-recreate --scale {scale} {service}"
+DOCKER_COMPOSE_SERVICE_LOGS = "docker compose {files} logs --tail {lines} {service}"
+DOCKER_COMPOSE_SERVICE_LOGS_FOLLOW = "docker compose {files} logs --tail {lines} --follow {service}"
 
 # Inspect commands
 DOCKER_INSPECT_IMAGE = "docker inspect --format='{{{{.Image}}}}' {container_id}"

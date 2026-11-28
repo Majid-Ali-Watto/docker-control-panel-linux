@@ -58,11 +58,11 @@ About 100 docker commands, one sidebar category each:
 | Category | What you can do |
 |---|---|
 | 🐳 **Docker** | Home page with a live "How it works" card, start / stop / restart the Docker service (systemd, OpenRC, runit or SysV), bulk-clean all resources |
-| 📦 **Containers** | View, start, stop, restart, pause, rename, inspect, commit, delete, file browser |
-| 🖼 **Images** | Pull, push, search Docker Hub, build, load, save, tag, inspect, run, prune, delete |
-| 💾 **Volumes** | View, create, inspect, prune, delete used/unused/all |
-| 🕸 **Networks** | View, create, inspect, connect, disconnect, prune |
-| 🧩 **Compose** | List projects, bring up from file, down, restart, logs, config |
+| 📦 **Containers** | View, start, stop, restart, pause, rename, inspect, commit, delete, file browser; change restart policy / memory / CPU limits; duplicate or recreate with edited ports, environment and volumes (the original is restored if the new one fails); Problems view; prune stopped containers by age |
+| 🖼 **Images** | Pull, push, search Docker Hub, build, load, save, tag, inspect, run, prune, delete; check the registry for newer builds of each tag and pull them |
+| 💾 **Volumes** | View, create, inspect, prune, delete used/unused/all; back up to and restore from `.tar.gz` |
+| 🕸 **Networks** | View, create, inspect, connect, disconnect, prune; every published host port with an Open-in-browser button |
+| 🧩 **Compose** | List projects, bring up from file, down, restart, logs, config; edit the compose file (validated before saving); start / stop / restart / scale / logs per service |
 | 📊 **Stats** | Live container resource usage with CPU/memory trends, detailed disk-usage breakdown |
 | ⚙ **System** | Engine info, contexts, live events, builders, build-cache prune |
 | 💻 **Terminal** | Interactive shell inside any running container, opened in your terminal emulator (17 supported: tilix, gnome-terminal, ptyxis, konsole, kitty, alacritty, xterm, …) |
@@ -75,6 +75,8 @@ Other highlights:
 - **Password manager** — sudo password kept in the desktop keyring (`secret-tool`) when available, else in `~/.docker-gui/config.json` (0600); not asked at all if your user is in the `docker` group
 - **Registry login**, container Details / Processes / Changes / Export, image Scan / Import / Dangling, followable Compose logs, desktop notifications and a Settings dialog
 - **Sidebar status** — Docker Running ✅ / Stopped ❌ always visible
+- **Health badge** — the Containers button shows how many containers are unhealthy, restarting or crashed (checked every minute), with a desktop notice when one newly turns bad
+- **Automatic cleanup** — optional (Settings): remove dangling images and build cache every 1 / 7 / 30 days while the app is open
 - **Active category indicator** — theme-coloured accent strip on the active sidebar button
 - **Pull / Build status** — close the streaming window and re-open it later via the status button
 
@@ -137,6 +139,7 @@ docker-ui-modular/
 ├── tests/
 │   ├── test_buttons.py          # Unit tests: command constants, GUI wiring (no daemon needed)
 │   ├── test_new_features.py     # Unit tests: settings, keyring, engine, events, registry, System
+│   ├── test_more_features.py    # Unit tests: limits, duplicate/recreate, updates, volume backup, compose editor, health, cleanup, ports
 │   ├── test_linux_compat.py     # Unit tests: init systems, service buttons, status, terminals, old Pythons
 │   ├── test_home_page.py        # Unit tests: "How it works" card, home-page tooltips, creator details, images
 │   ├── test_legal.py            # Unit tests: Privacy / Terms text, first-run acceptance, reader, home links
@@ -152,14 +155,15 @@ docker-ui-modular/
     │   ├── commands.py          # All docker CLI command strings (single source)
     │   └── operations.py        # subprocess execution layer
     ├── containers/
-    │   ├── actions.py           # Bulk container actions (start/stop/restart/delete all)
-    │   ├── details.py           # Readable container details (docker inspect)
-    │   ├── dialogs.py           # File browser, terminal, shared logs viewer
-    │   └── tables.py            # Container Treeview population
+    │   ├── actions.py           # Bulk container actions (start/stop/restart/delete all, prune stopped)
+    │   ├── details.py           # Readable container details; run settings for duplicate / recreate (docker inspect)
+    │   ├── dialogs.py           # File browser, terminal, shared logs viewer, run / limits / prune dialogs
+    │   ├── health.py            # Problem-container monitor (sidebar badge, notices)
+    │   └── tables.py            # Container Treeview population (incl. Problems)
     ├── images/
     │   ├── actions.py           # Bulk image actions (prune, delete all)
     │   ├── dialogs.py           # Pull, push, registry login, search Hub, build, load, import, scan
-    │   └── tables.py            # Image Treeview population
+    │   └── tables.py            # Image Treeview population, registry update check
     ├── volumes/
     │   ├── actions.py           # Bulk volume actions (prune, delete used/all)
     │   ├── dialogs.py           # Create volume dialog
@@ -167,15 +171,16 @@ docker-ui-modular/
     ├── networks/
     │   ├── actions.py           # Bulk network actions (prune)
     │   ├── dialogs.py           # Create network dialog
-    │   └── tables.py            # Network Treeview population
+    │   └── tables.py            # Network Treeview population, published ports
     ├── compose/
-    │   ├── dialogs.py           # Compose up-from-file dialog
+    │   ├── dialogs.py           # Compose up-from-file dialog, compose file editor
     │   └── tables.py            # Compose project Treeview population
     ├── stats/
     │   ├── dialogs.py           # Disk usage detail view
     │   └── tables.py            # Stats (live, trends) and disk storage Treeview population
     ├── system/
     │   ├── actions.py           # Info, builders, prune build cache
+    │   ├── cleanup.py           # Scheduled cleanup (Settings → Automatic cleanup)
     │   ├── dialogs.py           # Live events window
     │   └── tables.py            # Docker contexts
     ├── shared/

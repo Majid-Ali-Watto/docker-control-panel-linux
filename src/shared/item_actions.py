@@ -2,7 +2,9 @@
 Action buttons for selected items in tables (containers, images, volumes, networks, compose).
 """
 
+import os
 import tkinter as tk
+import webbrowser
 from tkinter import ttk, messagebox, filedialog
 
 from src.config.config_manager import get_sudo_password
@@ -24,8 +26,11 @@ from src.docker.commands import (
     DOCKER_RUN_DETACHED,
     DOCKER_CONTAINER_TOP, DOCKER_CONTAINER_DIFF, DOCKER_CONTAINER_EXPORT,
     DOCKER_COMPOSE_LOGS_FOLLOW, DOCKER_CONTEXT_USE, DOCKER_CONTEXT_INSPECT,
+    DOCKER_PULL, DOCKER_VOLUME_BACKUP, DOCKER_VOLUME_RESTORE,
+    DOCKER_COMPOSE_SERVICE_START, DOCKER_COMPOSE_SERVICE_STOP, DOCKER_COMPOSE_SERVICE_RESTART,
+    DOCKER_COMPOSE_SERVICE_SCALE, DOCKER_COMPOSE_SERVICE_LOGS, DOCKER_COMPOSE_SERVICE_LOGS_FOLLOW,
 )
-from src.containers.details import format_container_details
+from src.containers.details import format_container_details, run_settings
 from src.ui.ui_components import Tooltip, confirm_action_dialog
 from src.utils.utils import run_cmd, async_run
 from src.utils.threads import startThreadForTask
@@ -496,85 +501,8 @@ def create_selected_item_actions(action_frame, root, display_manager, refresh_im
                 _run_mutation(commands, "Container Run")
             return
 
-        dialog = tk.Toplevel(root)
-        dialog.title("Run Container")
-        dialog.transient(root)
-        dialog.grab_set()
-
-        ttk.Label(dialog, text=f"Image: {images[0]}", font=("Arial", 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", padx=16, pady=(16, 10))
-
-        name_var = tk.StringVar()
-        restart_var = tk.StringVar(value="unless-stopped")
-        network_var = tk.StringVar(value="")
-        command_var = tk.StringVar()
-
-        ttk.Label(dialog, text="Container name:", font=("Arial", 10)).grid(row=1, column=0, sticky="w", padx=16, pady=4)
-        ttk.Entry(dialog, textvariable=name_var, width=42).grid(row=1, column=1, sticky="ew", padx=16, pady=4)
-
-        ttk.Label(dialog, text="Restart policy:", font=("Arial", 10)).grid(row=2, column=0, sticky="w", padx=16, pady=4)
-        ttk.Combobox(dialog, textvariable=restart_var, values=["unless-stopped", "always", "on-failure", "no"], state="readonly", width=42).grid(row=2, column=1, sticky="ew", padx=16, pady=4)
-
-        ttk.Label(dialog, text="Network:", font=("Arial", 10)).grid(row=3, column=0, sticky="w", padx=16, pady=4)
-        network_box = ttk.Combobox(dialog, textvariable=network_var, values=[""], state="readonly", width=42)
-        network_box.grid(row=3, column=1, sticky="ew", padx=16, pady=4)
-
-        def load_networks():   # off the Tk thread; error text must not turn into network names
-            result = run_cmd(DOCKER_NETWORK_NAMES, sudo=True, sudo_password=get_sudo_password())
-            names = [] if is_error_output(result) else [n for n in result.splitlines() if n.strip()]
-            dialog.after(0, lambda: dialog.winfo_exists() and network_box.config(values=[""] + names))
-        startThreadForTask(load_networks)
-
-        ttk.Label(dialog, text="Ports (one per line, e.g. 8080:80):", font=("Arial", 10)).grid(row=4, column=0, columnspan=2, sticky="w", padx=16, pady=(8, 4))
-        ports_text = tk.Text(dialog, height=3, width=50, font=("JetBrains Mono", 9))
-        ports_text.grid(row=5, column=0, columnspan=2, sticky="ew", padx=16, pady=4)
-
-        ttk.Label(dialog, text="Environment (KEY=VALUE, one per line):", font=("Arial", 10)).grid(row=6, column=0, columnspan=2, sticky="w", padx=16, pady=(8, 4))
-        env_text = tk.Text(dialog, height=3, width=50, font=("JetBrains Mono", 9))
-        env_text.grid(row=7, column=0, columnspan=2, sticky="ew", padx=16, pady=4)
-
-        ttk.Label(dialog, text="Volumes (source:/target):", font=("Arial", 10)).grid(row=8, column=0, columnspan=2, sticky="w", padx=16, pady=(8, 4))
-        volume_text = tk.Text(dialog, height=3, width=50, font=("JetBrains Mono", 9))
-        volume_text.grid(row=9, column=0, columnspan=2, sticky="ew", padx=16, pady=4)
-
-        ttk.Label(dialog, text="Command override (optional):", font=("Arial", 10)).grid(row=10, column=0, sticky="w", padx=16, pady=4)
-        ttk.Entry(dialog, textvariable=command_var, width=42).grid(row=10, column=1, sticky="ew", padx=16, pady=4)
-
-        dialog.columnconfigure(1, weight=1)
-
-        def on_run():
-            ports = _split_csv_lines(ports_text.get("1.0", tk.END))
-            envs = _split_lines(env_text.get("1.0", tk.END))
-            volumes = _split_csv_lines(volume_text.get("1.0", tk.END))
-
-            command_tail = ""
-            custom_command = command_var.get().strip()
-            if custom_command:
-                try:
-                    command_tail = " " + ' '.join(_quote(part) for part in shlex.split(custom_command))
-                except ValueError as exc:
-                    messagebox.showwarning("Invalid Command", f"Could not parse command override: {exc}", parent=dialog)
-                    return
-
-            command = DOCKER_RUN_DETACHED.format(
-                restart_policy=_quote(restart_var.get().strip() or "unless-stopped"),
-                name=f" --name {_quote(name_var.get().strip())}" if name_var.get().strip() else "",
-                ports=_join_flag_values("-p", ports),
-                envs=_join_flag_values("-e", envs),
-                volumes=_join_flag_values("-v", volumes),
-                network=f" --network {_quote(network_var.get().strip())}" if network_var.get().strip() else "",
-                extra_args="",
-                image=f" {_quote(images[0])}",
-                command=command_tail,
-            )
-            dialog.destroy()
-            _run_mutation(command, "Container Run")
-
-        btn_frame = ttk.Frame(dialog)
-        btn_frame.grid(row=11, column=0, columnspan=2, pady=(12, 16))
-        ttk.Button(btn_frame, text="Run", style="primary.TButton", command=on_run, width=12).pack(side=tk.LEFT, padx=5)
-        ttk.Button(btn_frame, text="Cancel", command=dialog.destroy, width=12).pack(side=tk.LEFT, padx=5)
-
-        _center_dialog(dialog, min_width=640)
+        from src.containers.dialogs import run_container_dialog
+        run_container_dialog(root, images[0], lambda command: _run_mutation(command, "Container Run"))
 
     def stop_containers_using_image():
         if not check_docker_running(): return
@@ -677,6 +605,11 @@ def create_selected_item_actions(action_frame, root, display_manager, refresh_im
         if not files_arg:
             messagebox.showwarning("Missing Compose Files", "This project does not expose compose file paths.")
             return
+        show_services(project_name, files_arg)
+
+    def show_services(project_name, files_arg):
+        """The project's services as a table whose row actions act on single services."""
+        if not check_docker_running(): return
 
         def callback(result):
             service_rows = []
@@ -694,6 +627,8 @@ def create_selected_item_actions(action_frame, root, display_manager, refresh_im
                     item.get("State", ""),
                     str(ports),
                 ])
+            service_project.update(name=project_name, files=files_arg)
+            display_manager.view_refresh = lambda: show_services(project_name, files_arg)
             display_manager.show_table(
                 ["CONTAINER ID", "NAME", "SERVICE", "STATE", "PORTS"],
                 service_rows,
@@ -724,6 +659,216 @@ def create_selected_item_actions(action_frame, root, display_manager, refresh_im
             DOCKER_COMPOSE_CONFIG.format(files=files_arg),
             f"Compose Config - {project_name}",
         )
+
+
+    # ---- container settings: limits, duplicate, recreate ------------------------------------
+
+    def limits_selected_container():
+        if not check_docker_running(): return
+        rows = _selected_rows("container", table_type=_CONTAINER_VIEWS, allow_multiple=False)
+        if not rows:
+            return
+        from src.containers.dialogs import update_container_dialog
+        update_container_dialog(root, rows[0][1], _container_name(rows[0]),
+                                lambda command: _run_mutation(command, "Container Limits"))
+
+    def _with_run_settings(container, keep_anonymous_volumes, then):
+        """Read a container's settings (and its image's defaults) off the Tk thread, then call
+        then(settings) on it; failures show the docker output."""
+        def task():
+            if show_loading_callback:
+                show_loading_callback(True)
+            try:
+                password = get_sudo_password()
+                inspected = run_cmd(DOCKER_CONTAINER_INSPECT.format(container=_quote(container)),
+                                    sudo=True, sudo_password=password)
+                if is_error_output(inspected):
+                    root.after(0, lambda: display_manager.show_text_output(
+                        f"Could not read the container's settings\n\n{inspected}"))
+                    return
+                image = run_settings(inspected)["image"]
+                image_json = run_cmd(DOCKER_IMAGE_INSPECT.format(image=_quote(image)),
+                                     sudo=True, sudo_password=password) if image else ""
+                image_json = "" if is_error_output(image_json) else image_json
+                settings = run_settings(inspected, image_json, keep_anonymous_volumes)
+                root.after(0, lambda: then(settings))
+            finally:
+                if show_loading_callback:
+                    show_loading_callback(False)
+        startThreadForTask(task)
+
+    _COPIED = ("Copied: name, restart policy, ports, environment, volumes, network, command, "
+               "memory / CPU limits, privileged and added capabilities. Other settings (labels, "
+               "health check, devices…) are not.")
+
+    def duplicate_selected_container():
+        if not check_docker_running(): return
+        rows = _selected_rows("container", table_type=_CONTAINER_VIEWS, allow_multiple=False)
+        if not rows:
+            return
+
+        def open_dialog(settings):
+            from src.containers.dialogs import run_container_dialog
+            settings = dict(settings, name=f"{settings['name']}-copy" if settings["name"] else "",
+                            ports=[])   # the original still holds its host ports
+            run_container_dialog(
+                root, settings["image"], lambda command: _run_mutation(command, "Container Duplicate"),
+                initial=settings, title=f"Duplicate - {_container_name(rows[0])}", action="Create",
+                note=_COPIED + " Ports are left out (the original uses them) and anonymous volumes "
+                               "are not shared.")
+        _with_run_settings(rows[0][1], False, open_dialog)
+
+    def recreate_selected_container():
+        if not check_docker_running(): return
+        rows = _selected_rows("container", table_type=_CONTAINER_VIEWS, allow_multiple=False)
+        if not rows:
+            return
+        old = _container_name(rows[0])
+
+        def open_dialog(settings):
+            from src.containers.dialogs import run_container_dialog, replace_container_command
+
+            def on_command(command):
+                _run_mutation(replace_container_command(old, command, settings["running"]), "Container Recreate")
+            run_container_dialog(
+                root, settings["image"], on_command, initial=settings, title=f"Recreate - {old}",
+                action="Recreate",
+                note=_COPIED + f" {old} is stopped and kept as {old}-old until the new container "
+                               "runs; if it fails to start, the original is put back.")
+        _with_run_settings(rows[0][1], True, open_dialog)
+
+    def update_selected_images():
+        if not check_docker_running(): return
+        rows = _selected_rows("image", table_type='image')
+        if not rows:
+            return
+        refs = [f"{row[1]}:{row[2]}" for row in rows if "<none>" not in (row[1], row[2])]
+        if not refs:
+            messagebox.showinfo("Update Image", "Untagged images cannot be pulled again.")
+            return
+        _run_mutation(" && ".join(DOCKER_PULL.format(image_name=_quote(ref)) for ref in refs),
+                      "Image Update (containers keep the old image until recreated)")
+
+    # ---- volume backup / restore -------------------------------------------------------------
+
+    def backup_selected_volume():
+        if not check_docker_running(): return
+        rows = _selected_rows("volume", table_type=_VOLUME_VIEWS, allow_multiple=False)
+        if not rows:
+            return
+        volume = rows[0][1]
+        filename = filedialog.asksaveasfilename(
+            parent=root, defaultextension=".tar.gz", initialfile=f"{volume}.tar.gz",
+            filetypes=[("Gzipped tar archives", "*.tar.gz"), ("All files", "*.*")])
+        if not filename:
+            return
+        if ":" in filename:
+            messagebox.showwarning("Backup Volume", "Choose a path without ':' (docker cannot mount it).")
+            return
+        command = DOCKER_VOLUME_BACKUP.format(volume=_quote(volume), backup_dir=_quote(os.path.dirname(filename)),
+                                             archive=_quote(os.path.basename(filename)))
+        _run_mutation(owned_by_user(command, filename), "Volume Backup")
+
+    def restore_selected_volume():
+        if not check_docker_running(): return
+        rows = _selected_rows("volume", table_type=_VOLUME_VIEWS, allow_multiple=False)
+        if not rows:
+            return
+        volume = rows[0][1]
+        filename = filedialog.askopenfilename(
+            parent=root, filetypes=[("Gzipped tar archives", "*.tar.gz *.tgz"), ("All files", "*.*")])
+        if not filename:
+            return
+        if ":" in filename:
+            messagebox.showwarning("Restore Volume", "Choose a path without ':' (docker cannot mount it).")
+            return
+        if confirm_action_dialog(root, "Confirm", f"Replace everything in volume {volume} with "
+                                 f"{os.path.basename(filename)}?\n\nIts current data is deleted. Stop the "
+                                 "containers using it first."):
+            _run_mutation(DOCKER_VOLUME_RESTORE.format(volume=_quote(volume), archive=_quote(filename)),
+                          "Volume Restore")
+
+    # ---- compose: edit file, per-service actions --------------------------------------------
+
+    def compose_edit_selected():
+        rows = _selected_rows("compose project", table_type='compose', allow_multiple=False)
+        if not rows:
+            return
+        files = _split_csv_lines(rows[0][3])
+        if not files:
+            messagebox.showwarning("Missing Compose Files", "This project does not expose compose file paths.")
+            return
+        from src.compose.dialogs import edit_compose_file_dialog
+        edit_compose_file_dialog(root, files, lambda: _run_mutation(
+            DOCKER_COMPOSE_UP.format(files=_compose_files_to_args(rows[0][3])), "Compose Up"))
+
+    # project whose services are listed (set by compose_services_selected)
+    service_project = {"name": "", "files": ""}
+
+    def _selected_services(allow_multiple=True):
+        rows = _selected_rows("service", table_type='compose_service', allow_multiple=allow_multiple)
+        if not rows or not service_project["files"]:
+            return None
+        return sorted({row[3] for row in rows if row[3]})
+
+    def _service_mutation(template, title):
+        if not check_docker_running(): return
+        services = _selected_services()
+        if services:
+            _run_mutation(template.format(files=service_project["files"], services=_join_quoted(services)), title)
+
+    def service_start_selected():
+        _service_mutation(DOCKER_COMPOSE_SERVICE_START, "Service Start")
+
+    def service_stop_selected():
+        _service_mutation(DOCKER_COMPOSE_SERVICE_STOP, "Service Stop")
+
+    def service_restart_selected():
+        _service_mutation(DOCKER_COMPOSE_SERVICE_RESTART, "Service Restart")
+
+    def service_scale_selected():
+        if not check_docker_running(): return
+        services = _selected_services(allow_multiple=False)
+        if not services:
+            return
+        count = _prompt_value("Scale Service", f"Number of containers for {services[0]}:", "2")
+        if count is None:
+            return
+        if not count.isdigit():
+            messagebox.showwarning("Scale Service", "Enter a whole number (0 stops the service).")
+            return
+        _run_mutation(DOCKER_COMPOSE_SERVICE_SCALE.format(
+            files=service_project["files"], scale=_quote(f"{services[0]}={int(count)}"),
+            service=_quote(services[0])), "Service Scale")
+
+    def service_logs_selected():
+        if not check_docker_running(): return
+        services = _selected_services(allow_multiple=False)
+        if not services:
+            return
+        files, service = service_project["files"], _quote(services[0])
+        from src.containers.dialogs import show_logs_window
+        show_logs_window(
+            root, f"Service Logs - {service_project['name']} / {services[0]}",
+            f"{service_project['name']}_{services[0]}",
+            lambda lines, _ts: DOCKER_COMPOSE_SERVICE_LOGS.format(files=files, lines=lines, service=service),
+            lambda lines, _ts: DOCKER_COMPOSE_SERVICE_LOGS_FOLLOW.format(files=files, lines=lines, service=service),
+            timestamps=False,
+        )
+
+    # ---- published ports ---------------------------------------------------------------------
+
+    def open_selected_port():
+        rows = _selected_rows("port", table_type='port', allow_multiple=False)
+        if not rows:
+            return
+        from src.networks.tables import port_url
+        url = port_url(rows[0][1], rows[0][4])
+        try:
+            if not webbrowser.open_new_tab(url):
+                raise RuntimeError("no handler")
+        except Exception:
+            messagebox.showerror("Open Port", f"Could not open {url}")
 
     action_label = ttk.Label(action_frame, text="Actions on selected:",
                             font=("JetBrains Mono", 9, "bold"))
@@ -948,6 +1093,58 @@ def create_selected_item_actions(action_frame, root, display_manager, refresh_im
                                      command=compose_inspect_selected)
     Tooltip(btn_compose_inspect, ACTION_TOOLTIPS["compose_inspect"])
 
+    btn_limits = ttk.Button(action_frame, text="⚙ Limits",
+                          style="info.Outline.TButton", command=limits_selected_container)
+    Tooltip(btn_limits, ACTION_TOOLTIPS["container_limits"])
+
+    btn_duplicate = ttk.Button(action_frame, text="⧉ Duplicate",
+                          style="info.Outline.TButton", command=duplicate_selected_container)
+    Tooltip(btn_duplicate, ACTION_TOOLTIPS["duplicate_container"])
+
+    btn_recreate = ttk.Button(action_frame, text="♻ Recreate",
+                          style="warning.Outline.TButton", command=recreate_selected_container)
+    Tooltip(btn_recreate, ACTION_TOOLTIPS["recreate_container"])
+
+    btn_update_image = ttk.Button(action_frame, text="⬇ Update",
+                          style="primary.Outline.TButton", command=update_selected_images)
+    Tooltip(btn_update_image, ACTION_TOOLTIPS["update_image"])
+
+    btn_backup_volume = ttk.Button(action_frame, text="💾 Backup",
+                          style="info.Outline.TButton", command=backup_selected_volume)
+    Tooltip(btn_backup_volume, ACTION_TOOLTIPS["backup_volume"])
+
+    btn_restore_volume = ttk.Button(action_frame, text="♻ Restore",
+                          style="warning.Outline.TButton", command=restore_selected_volume)
+    Tooltip(btn_restore_volume, ACTION_TOOLTIPS["restore_volume"])
+
+    btn_compose_edit = ttk.Button(action_frame, text="✏ Edit File",
+                          style="info.Outline.TButton", command=compose_edit_selected)
+    Tooltip(btn_compose_edit, ACTION_TOOLTIPS["compose_edit"])
+
+    btn_service_start = ttk.Button(action_frame, text="▶ Start Service",
+                          style="success.Outline.TButton", command=service_start_selected)
+    Tooltip(btn_service_start, ACTION_TOOLTIPS["service_start"])
+
+    btn_service_stop = ttk.Button(action_frame, text="⏸ Stop Service",
+                          style="warning.Outline.TButton", command=service_stop_selected)
+    Tooltip(btn_service_stop, ACTION_TOOLTIPS["service_stop"])
+
+    btn_service_restart = ttk.Button(action_frame, text="↻ Restart Service",
+                          style="warning.Outline.TButton", command=service_restart_selected)
+    Tooltip(btn_service_restart, ACTION_TOOLTIPS["service_restart"])
+
+    btn_service_scale = ttk.Button(action_frame, text="⇅ Scale",
+                          style="info.Outline.TButton", command=service_scale_selected)
+    Tooltip(btn_service_scale, ACTION_TOOLTIPS["service_scale"])
+
+    btn_service_logs = ttk.Button(action_frame, text="📄 Service Logs",
+                          style="secondary.Outline.TButton", command=service_logs_selected)
+    Tooltip(btn_service_logs, ACTION_TOOLTIPS["service_logs"])
+
+    btn_open_port = ttk.Button(action_frame, text="🌐 Open in Browser",
+                          style="info.Outline.TButton", command=open_selected_port)
+    Tooltip(btn_open_port, ACTION_TOOLTIPS["open_port"])
+
     action_buttons = {
         'start': btn_start_container,
         'stop': btn_stop_container,
@@ -993,6 +1190,19 @@ def create_selected_item_actions(action_frame, root, display_manager, refresh_im
         'compose_logs': btn_compose_logs,
         'compose_services': btn_compose_services,
         'compose_inspect': btn_compose_inspect,
+        'limits': btn_limits,
+        'duplicate': btn_duplicate,
+        'recreate': btn_recreate,
+        'update_image': btn_update_image,
+        'backup_volume': btn_backup_volume,
+        'restore_volume': btn_restore_volume,
+        'compose_edit': btn_compose_edit,
+        'service_start': btn_service_start,
+        'service_stop': btn_service_stop,
+        'service_restart': btn_service_restart,
+        'service_scale': btn_service_scale,
+        'service_logs': btn_service_logs,
+        'open_port': btn_open_port,
     }
 
     return action_buttons, action_label
