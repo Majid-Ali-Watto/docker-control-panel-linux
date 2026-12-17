@@ -373,6 +373,7 @@ Icon=$ICON_DEST
 Terminal=false
 Categories=System;Utility;
 Keywords=docker;container;management;
+StartupWMClass=docker-gui
 EOF
 
 chmod +x ~/.local/share/applications/docker-gui.desktop

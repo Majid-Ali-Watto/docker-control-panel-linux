@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Docker Control Panel
+Comment=GUI for Docker container management
+Exec=docker-gui
+Icon=docker-control-panel
+Terminal=false
+Categories=System;Utility;
+Keywords=docker;container;management;
+StartupWMClass=docker-gui

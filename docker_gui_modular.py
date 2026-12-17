@@ -121,6 +121,30 @@ ACTIVE_STYLE = "primary.TButton"
 NEUTRAL_STYLE = "secondary.Outline.TButton"
 
 
+# X11 window class + instance of the main window. Tk's default is "Tk", which no menu entry can claim,
+# so the dock / Alt-Tab showed "Tk" and a generic gear. Must equal StartupWMClass in the desktop entries
+# (install.sh, packaging/deb/docker-gui.desktop) and the entry's file name (docker-gui.desktop).
+WM_CLASS = "docker-gui"
+
+
+def create_main_window(**options):
+    """ttkbootstrap's Window, created with WM_CLASS = (WM_CLASS, Docker-gui) instead of ("tk", "Tk").
+
+    Tk fixes its class when the interpreter is created and ttkbootstrap offers no parameter for it,
+    so the default of tkinter.Tk.__init__ is swapped only while the window is being built.
+    """
+    original = tk.Tk.__init__
+
+    def init(self, screenName=None, baseName=WM_CLASS, className=WM_CLASS, useTk=True, sync=False, use=None):
+        original(self, screenName, baseName, className, useTk, sync, use)
+
+    tk.Tk.__init__ = init
+    try:
+        return ttkbs.Window(**options)
+    finally:
+        tk.Tk.__init__ = original
+
+
 class DockerGUI:
     """Main Docker GUI Application"""
     
@@ -128,7 +152,7 @@ class DockerGUI:
         saved_theme = load_selected_theme()
         self.initial_theme = saved_theme if saved_theme in themes else DEFAULT_THEME
 
-        self.root = ttkbs.Window(
+        self.root = create_main_window(
             title="Docker Control Panel",
             themename=themes[self.initial_theme]["ttkbs_theme"]
         )

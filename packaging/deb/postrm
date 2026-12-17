@@ -1,0 +1,14 @@
+#!/bin/bash
+# Docker Control Panel - after removal: delete what the configure step created (the virtual
+# environment and bytecode are not in the package's file list, so dpkg does not know them).
+# The user's settings in ~/.docker-gui are never touched.
+set -u
+
+case "${1:-}" in
+    remove|purge)
+        rm -rf /opt/docker-control-panel
+        gtk-update-icon-cache -f -t /usr/share/icons/hicolor > /dev/null 2>&1 || true
+        update-desktop-database /usr/share/applications > /dev/null 2>&1 || true
+        ;;
+esac
+exit 0

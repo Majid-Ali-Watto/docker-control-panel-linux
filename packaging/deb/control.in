@@ -1,0 +1,20 @@
+Package: docker-control-panel
+Version: @VERSION@
+Architecture: all
+Maintainer: Majid Ali <majidaliqau@gmail.com>
+Installed-Size: @SIZE@
+Section: admin
+Priority: optional
+Homepage: https://github.com/Majid-Ali-Watto/docker-control-panel-linux
+Depends: python3 (>= 3.8), python3-tk, python3-venv, python3-pip, ca-certificates,
+ docker.io | docker-ce | docker-ce-cli
+Recommends: docker-compose-v2 | docker-compose-plugin, docker-buildx | docker-buildx-plugin,
+ sudo, x-terminal-emulator | xterm, libsecret-tools, libnotify-bin
+Suggests: podman, trivy
+Description: Graphical control panel for Docker
+ Manage containers, images, volumes, networks, Compose projects, live stats,
+ disk usage, system info and the Docker service from a Tk desktop application.
+ .
+ The Python dependencies (ttkbootstrap, pillow) are installed into a private
+ virtual environment by the package's configure step, so this needs network
+ access the first time. The app has no telemetry.

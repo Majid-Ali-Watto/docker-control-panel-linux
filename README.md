@@ -112,6 +112,19 @@ It detects your distribution and installs the system packages through its packag
 
 Tested on real images of Ubuntu 20.04 – 24.04, Debian 12, Fedora, Rocky / Alma 8 and 9, Amazon Linux 2023, Arch, openSUSE Leap and Tumbleweed, Alpine and Void (`tests/distro_smoke.sh`, run from the manual CI workflow).
 
+### Debian / Ubuntu package (.deb)
+
+```bash
+make deb                          # builds dist/docker-control-panel_1.0.0_all.deb  (VERSION=x.y.z to change)
+sudo apt install ./dist/docker-control-panel_1.0.0_all.deb
+```
+
+apt installs the same prerequisites `install.sh` does (python3, tkinter, venv, pip, plus Docker, a terminal emulator, `libsecret-tools` and `sudo` as recommended packages). The package's configure step then checks them, builds a private virtual environment in `/opt/docker-control-panel/.venv` (needs network once) and refreshes the icon / menu caches. The app is available as **Applications → Docker Control Panel** and as `docker-gui`. Fix a failed configure with `sudo dpkg-reconfigure docker-control-panel`; `sudo apt remove docker-control-panel` removes everything except your settings in `~/.docker-gui`. Do not use it together with a per-user `install.sh` install (that copy would take precedence).
+
+### Make targets
+
+`make` lists them: `run` / `start` / `stop` / `restart` / `status`, `install` / `uninstall` (source install), `venv`, `test`, `lint`, `legal`, `deb`, `deb-check`, `deb-install`, `deb-remove`, `tarball`, `bundle` (deb + source tarball in `dist/`), `clean`.
+
 ## Running
 
 ```bash
