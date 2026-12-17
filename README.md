@@ -135,6 +135,56 @@ On Debian 12, Compose v2 and buildx are not in the distribution's own repositori
 
 The package's configure step then repeats the checks of `install.sh`, builds a private virtual environment in `/opt/docker-control-panel/.venv` (needs network once) and refreshes the icon / menu caches. The app is available as **Applications → Docker Control Panel** and as `docker-gui`. No service is installed and nothing starts by itself. Fix a failed configure (for example when offline) with `sudo dpkg-reconfigure docker-control-panel`. Do not use it together with a per-user `install.sh` install: that copy would take precedence, so run `./uninstall.sh` first.
 
+### Windows (WSL2)
+
+Docker Control Panel is a Linux program and has no native Windows version. On Windows 11 (and Windows 10 22H2 / build 19044+) it runs inside **WSL2** (Windows Subsystem for Linux), where Linux GUI programs open as ordinary Windows windows (WSLg). You get the full app: it talks to a Docker Engine that lives inside the Ubuntu distribution. Docker Desktop is not needed.
+
+> This route has not been tested on a Windows machine by the author. If something differs on your system, please open an issue.
+
+**1. Install WSL2 with Ubuntu** (once). In PowerShell as administrator:
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+Restart when asked, open **Ubuntu** from the Start menu, and create your Linux user name and password. If WSL is already installed, run `wsl --update` so WSLg is current.
+
+**2. (Recommended) turn on systemd**, so the Docker service starts by itself whenever Ubuntu starts. In the Ubuntu terminal:
+
+```bash
+printf '[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf
+```
+
+then, in PowerShell, `wsl --shutdown`, and open Ubuntu again. Without systemd everything still works (the Start / Stop / Restart buttons use `service docker …`), but Docker is not started automatically: use the app's **Start** button or `sudo service docker start` after each Windows restart.
+
+**3. Install the app** in the Ubuntu terminal (apt installs Docker Engine, Compose, buildx and the other dependencies with it, see the table above):
+
+```bash
+sudo apt update
+wget https://github.com/Majid-Ali-Watto/docker-control-panel-linux/releases/download/v1.0.0/docker-control-panel_1.0.0_all.deb
+sudo apt install ./docker-control-panel_1.0.0_all.deb
+```
+
+(Use the file name of the newest [release](https://github.com/Majid-Ali-Watto/docker-control-panel-linux/releases/latest).) The first install needs internet access to set up the Python environment.
+
+**4. Use it.**
+
+- Start it from the **Windows Start menu** (search "Docker Control Panel"; WSLg adds Linux apps there, under the distribution's name), or type `docker-gui` in an Ubuntu terminal. The window opens on the Windows desktop and can be pinned to the taskbar like any other.
+- On the first start accept the Privacy Policy and Terms, then enter your Linux password when the app asks (it runs `docker` through `sudo`). To skip the password, add yourself to the `docker` group once (this gives that account root-equivalent control of Docker) and restart Ubuntu: `sudo usermod -aG docker $USER`, then `wsl --shutdown`.
+- Everything in the sidebar works as on any Linux desktop: containers, images, volumes, networks, Compose, Stats, System. Container terminals open in a Linux terminal window (the package installs `xterm` when none exists).
+- Containers and images live inside WSL's Linux disk. Windows folders are reachable from Linux as `/mnt/c/...`, but keep bind-mounted project files on the Linux side (`~/project`) for speed, and open them from Windows through `\\wsl$\Ubuntu\home\<you>\project` in Explorer.
+- Published container ports (`-p 8080:80`) are reachable from Windows at `http://localhost:8080`. (The Ports view's **Open in browser** button asks Linux for a browser; if none is installed in Ubuntu, open the address in a Windows browser yourself.)
+- Update the app by installing a newer `.deb` the same way; remove it with `sudo apt remove docker-control-panel`.
+
+**Troubleshooting**
+
+| Symptom | Fix |
+|---|---|
+| No window appears / "cannot open display" | `wsl --update`, then `wsl --shutdown` and start Ubuntu again; check that Windows 11 or Windows 10 22H2 is up to date. |
+| Docker status stays red | Press **Start** in the app, or `sudo service docker start`. With systemd on, check `systemctl status docker`. |
+| The install step fails while building the Python environment | Check the internet connection, then `sudo dpkg-reconfigure docker-control-panel`. |
+| Docker Desktop is also installed | Both can coexist, but only one engine should be used: with Docker Desktop's WSL integration on, the `docker` command inside Ubuntu already points at Desktop's engine. |
+
 ### Make targets
 
 `make` lists them: `run` / `start` / `stop` / `restart` / `status`, `install` / `uninstall` (source install), `venv`, `test`, `lint`, `legal`, `deb`, `deb-check`, `deb-install`, `deb-remove`, `tarball`, `bundle` (deb + source tarball in `dist/`), `release` (publishes the `.deb` + checksum as a GitHub release: push first, then `make release VERSION=x.y.z`), `clean`.
