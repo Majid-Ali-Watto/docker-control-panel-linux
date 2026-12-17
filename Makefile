@@ -13,7 +13,7 @@ PIDFILE    := .docker-gui.pid
 PYTHON     ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
 .PHONY: help run start stop restart status venv install uninstall test lint legal \
-        deb deb-check deb-install deb-remove tarball bundle clean
+        deb deb-check deb-install deb-remove tarball bundle release clean
 
 help: ## Show this list
 	@echo "Docker Control Panel - make targets (VERSION=$(VERSION))"
@@ -86,6 +86,20 @@ tarball: ## Source bundle (with install.sh): dist/docker-control-panel-<VERSION>
 	@echo $(TARBALL)
 
 bundle: deb tarball ## Everything shippable (.deb + source tarball) in dist/
+
+define RELEASE_NOTES
+Debian / Ubuntu package. apt installs the dependencies; the first install needs network access to set up the Python environment.
+
+    sudo apt install ./$(notdir $(DEB))
+
+Remove it with: sudo apt remove $(NAME)  (settings in ~/.docker-gui are kept).
+Verify the download: sha256sum -c $(notdir $(DEB)).sha256
+endef
+export RELEASE_NOTES
+
+release: deb ## Publish v<VERSION> on GitHub with the .deb + checksum (gh; push your commits first)
+	cd $(DIST) && sha256sum $(notdir $(DEB)) > $(notdir $(DEB)).sha256
+	gh release create v$(VERSION) $(DEB) $(DEB).sha256 --title "Docker Control Panel $(VERSION)" --notes "$$RELEASE_NOTES" --target "$$(git rev-parse HEAD)"
 
 clean: ## Delete build output (dist/), lint/test caches and the pid file
 	rm -rf $(DIST) .ruff_cache .pytest_cache $(PIDFILE)

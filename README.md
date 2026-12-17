@@ -123,7 +123,7 @@ apt installs the same prerequisites `install.sh` does (python3, tkinter, venv, p
 
 ### Make targets
 
-`make` lists them: `run` / `start` / `stop` / `restart` / `status`, `install` / `uninstall` (source install), `venv`, `test`, `lint`, `legal`, `deb`, `deb-check`, `deb-install`, `deb-remove`, `tarball`, `bundle` (deb + source tarball in `dist/`), `clean`.
+`make` lists them: `run` / `start` / `stop` / `restart` / `status`, `install` / `uninstall` (source install), `venv`, `test`, `lint`, `legal`, `deb`, `deb-check`, `deb-install`, `deb-remove`, `tarball`, `bundle` (deb + source tarball in `dist/`), `release` (publishes the `.deb` + checksum as a GitHub release), `clean`.
 
 ## Running
 
