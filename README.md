@@ -114,22 +114,37 @@ Tested on real images of Ubuntu 20.04 – 24.04, Debian 12, Fedora, Rocky / Alma
 
 ### Debian / Ubuntu package (.deb)
 
+For Debian, Ubuntu, Mint, Pop!_OS and other apt-based systems. Download the `.deb` from the [latest release](https://github.com/Majid-Ali-Watto/docker-control-panel-linux/releases/latest) (with its `.sha256` file) and install it:
+
 ```bash
-make deb                          # builds dist/docker-control-panel_1.0.0_all.deb  (VERSION=x.y.z to change)
-sudo apt install ./dist/docker-control-panel_1.0.0_all.deb
+sha256sum -c docker-control-panel_1.0.0_all.deb.sha256      # optional: verify the download
+sudo apt install ./docker-control-panel_1.0.0_all.deb
 ```
 
-apt installs the same prerequisites `install.sh` does (python3, tkinter, venv, pip, plus Docker, a terminal emulator, `libsecret-tools` and `sudo` as recommended packages). The package's configure step then checks them, builds a private virtual environment in `/opt/docker-control-panel/.venv` (needs network once) and refreshes the icon / menu caches. The app is available as **Applications → Docker Control Panel** and as `docker-gui`. Fix a failed configure with `sudo dpkg-reconfigure docker-control-panel`; `sudo apt remove docker-control-panel` removes everything except your settings in `~/.docker-gui`. Do not use it together with a per-user `install.sh` install (that copy would take precedence).
+Or build it yourself from a checkout: `make deb` (writes `dist/docker-control-panel_<version>_all.deb`; `VERSION=x.y.z` changes the number), then `make deb-install`.
+
+What apt installs for you, following Debian's package relationships:
+
+| Relationship | Packages |
+|---|---|
+| **Depends** (always) | python3 3.8+, python3-tk, python3-venv, python3-pip, ca-certificates, and a Docker provider (`docker.io`, `docker-ce` or `docker-ce-cli`) |
+| **Recommends** (default) | `docker-compose-v2` / `docker-compose-plugin`, `docker-buildx` / `docker-buildx-plugin`, `sudo`, a terminal emulator, `libsecret-tools` (keyring), `libnotify-bin` (notifications) |
+| **Suggests** (not installed) | `podman` (experimental engine), `trivy` (vulnerability scan) |
+
+On Debian 12, Compose v2 and buildx are not in the distribution's own repositories: add Docker's repository for them (the install step prints a warning that names what is missing).
+
+The package's configure step then repeats the checks of `install.sh`, builds a private virtual environment in `/opt/docker-control-panel/.venv` (needs network once) and refreshes the icon / menu caches. The app is available as **Applications → Docker Control Panel** and as `docker-gui`. No service is installed and nothing starts by itself. Fix a failed configure (for example when offline) with `sudo dpkg-reconfigure docker-control-panel`. Do not use it together with a per-user `install.sh` install: that copy would take precedence, so run `./uninstall.sh` first.
 
 ### Make targets
 
-`make` lists them: `run` / `start` / `stop` / `restart` / `status`, `install` / `uninstall` (source install), `venv`, `test`, `lint`, `legal`, `deb`, `deb-check`, `deb-install`, `deb-remove`, `tarball`, `bundle` (deb + source tarball in `dist/`), `release` (publishes the `.deb` + checksum as a GitHub release), `clean`.
+`make` lists them: `run` / `start` / `stop` / `restart` / `status`, `install` / `uninstall` (source install), `venv`, `test`, `lint`, `legal`, `deb`, `deb-check`, `deb-install`, `deb-remove`, `tarball`, `bundle` (deb + source tarball in `dist/`), `release` (publishes the `.deb` + checksum as a GitHub release: push first, then `make release VERSION=x.y.z`), `clean`.
 
 ## Running
 
 ```bash
-docker-gui                  # after installing (~/.local/bin must be on PATH)
+docker-gui                  # after installing the .deb, or install.sh (~/.local/bin must be on PATH)
 ./docker-gui                # straight from the project folder
+make run                    # same, from the project folder (make start / stop for the background)
 ```
 
 Or use the Applications menu entry.
@@ -143,6 +158,8 @@ docker-ui-modular/
 ├── docker_gui_modular.py        # Entry point — DockerGUI class
 ├── docker-gui                   # Launcher (plain POSIX sh)
 ├── install.sh / uninstall.sh    # One-command installer / uninstaller
+├── Makefile                     # Project commands: run, stop, test, lint, deb, release, ... (`make`)
+├── packaging/deb/               # .deb: build.sh, control.in (dependencies), postinst, postrm, desktop entry
 ├── requirements.txt             # Python dependencies installed into .venv
 ├── PRIVACY.md / TERMS.md        # Privacy Policy / Terms of Use (generated from src/help/legal.py)
 ├── assets/
@@ -156,6 +173,7 @@ docker-ui-modular/
 │   ├── test_linux_compat.py     # Unit tests: init systems, service buttons, status, terminals, old Pythons
 │   ├── test_home_page.py        # Unit tests: "How it works" card, home-page tooltips, creator details, images
 │   ├── test_legal.py            # Unit tests: Privacy / Terms text, first-run acceptance, reader, home links
+│   ├── test_packaging.py        # Unit tests: Makefile targets, .deb scripts and build, window class vs desktop entries
 │   └── distro_smoke.sh          # Runs the installer on real distro images (docker needed; used by the manual CI workflow)
 └── src/
     ├── config/
@@ -259,7 +277,7 @@ def show_my_resource(show_table_callback, show_loading_callback):
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -t . -v
+python3 -m unittest discover -s tests -t . -v      # or: make test
 ```
 
 Unit tests cover the command constants, GUI action wiring and the newer features (settings, keyring storage, engine swap, events, registry, System). They use `unittest.mock` — no real Docker daemon required. GitHub Actions does not run on push: start the **CI** workflow by hand from the Actions tab and tick whether to lint, whether to test, and which distribution images to test the installer on.
@@ -284,6 +302,7 @@ The same details are in the app's **Creator** tab, with Open and Copy buttons.
 ## Uninstall
 
 ```bash
-./uninstall.sh          # entry, command, icon and .venv
+sudo apt remove docker-control-panel   # installed from the .deb (or: make deb-remove); removes /opt/docker-control-panel too
+./uninstall.sh          # installed with install.sh: entry, command, icon and .venv
 rm -rf ~/.docker-gui/   # also remove saved settings (and the saved password, if the keyring was not used)
 ```
