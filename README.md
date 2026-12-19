@@ -346,6 +346,7 @@ Both are available **inside the app** (Docker home page → *Privacy Policy* / *
 - Portfolio: [majidev.netlify.app](https://majidev.netlify.app)
 - GitHub: [Majid-Ali-Watto](https://github.com/Majid-Ali-Watto)
 - Email: [majidaliqau@gmail.com](mailto:majidaliqau@gmail.com)
+- LinkedIn: [majid-ali-074b97245](https://www.linkedin.com/in/majid-ali-074b97245/)
 
 The same details are in the app's **Creator** tab, with Open and Copy buttons.
 

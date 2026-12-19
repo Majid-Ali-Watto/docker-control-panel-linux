@@ -5,3 +5,5 @@ __pycache__
 venv/
 dist/
 .docker-gui.pid
+.ruff_cache/
+.pytest_cache/
