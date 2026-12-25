@@ -34,7 +34,7 @@ They overlap, and they are not rivals: use whichever suits the job.
 | Needs | Python, Tk and Docker; no virtualization | KVM virtualization and a supported distribution package |
 | Footprint | one small Python app | a VM plus the desktop application |
 | Account / telemetry | none | account sign-in is offered; see Docker's own policy |
-| Licence terms | none attached to the app itself | free for personal use, education and small business; a paid subscription for larger companies |
+| Licence terms | MIT | free for personal use, education and small business; a paid subscription for larger companies |
 | Shows the command behind each action | yes, always | not as a rule |
 | Container shell | opens in your own terminal emulator (17 supported) | built-in terminal |
 | Where it is better | your own engine, housekeeping, any distro, low overhead | Kubernetes, extensions, Docker Scout dashboards, built-in image and build views |
