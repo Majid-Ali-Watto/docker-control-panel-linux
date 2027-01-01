@@ -70,4 +70,4 @@ def show_ports(show_table_callback, show_loading_callback):
         show_table_callback(PORT_COLUMNS, rows, 'port', "Published Ports", False)
 
     async_run(DOCKER_PS_PORTS, callback, sudo=True, sudo_password=get_sudo_password(),
-              loading_callback=show_loading_callback)
+              loading_callback=show_loading_callback, report_errors=True)

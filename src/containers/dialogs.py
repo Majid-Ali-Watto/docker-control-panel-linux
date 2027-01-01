@@ -23,7 +23,7 @@ from src.containers.details import current_limits
 from src.docker.operations import stream_docker_cmd, cancel_stream
 from src.utils import terminals
 from src.utils.utils import run_cmd, clean_subprocess_env, check_terminal_installed, engine
-from src.utils.threads import startThreadForTask
+from src.utils.threads import startThreadForTask, line_batcher
 from src.shared.helpers import (
     _quote, owned_by_user, _join_flag_values, _split_csv_lines, _split_lines, _center_dialog,
     is_error_output,
@@ -171,6 +171,9 @@ def browse_container_files_dialog(root, display_manager):
             return
 
         entries = _parse_ls(result)
+        if not entries and is_error_output(result):
+            status_var.set(f"❌ {(result.splitlines() or ['Could not list this path'])[0][:100]}")
+            return
         for i, e in enumerate(entries):
             tag = 'oddrow' if i % 2 else 'evenrow'
             iid = table.insert("", tk.END,
@@ -354,6 +357,8 @@ def open_container_terminal_dialog(root, display_manager):
     ]
     if askpass_path:
         script_lines.append(f'rm -f {_quote(askpass_path)}')
+        # also when the terminal window is closed: the file holds the password
+        script_lines.insert(0, f"trap {_quote('rm -f ' + _quote(askpass_path))} EXIT")
     script_lines += ['echo ""', 'echo "Press Enter to close..."', 'read']
     script_path = terminals.write_script(script_lines)
 
@@ -458,6 +463,9 @@ def view_container_logs_dialog(root, display_manager):
     )
 
 
+_MAX_FOLLOW_LINES = 20_000
+
+
 def show_logs_window(root, title, save_name, fetch_command, follow_command, timestamps=True):
     """Log viewer shared by containers and Compose projects: line count, follow (live), search,
     save and clear. `fetch_command(lines, timestamps_flag)` and `follow_command(lines,
@@ -500,13 +508,13 @@ def show_logs_window(root, title, save_name, fetch_command, follow_command, time
 
     logs_text = tk.Text(logs_frame, wrap=tk.NONE, font=("Courier New", 9),
                        bg="#1e1e1e", fg="#d4d4d4")
-    logs_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
     logs_scroll_y = ttk.Scrollbar(logs_frame, orient=tk.VERTICAL, command=logs_text.yview)
     logs_scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
     logs_scroll_x = ttk.Scrollbar(logs_frame, orient=tk.HORIZONTAL, command=logs_text.xview)
     logs_scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
     logs_text.configure(yscrollcommand=logs_scroll_y.set, xscrollcommand=logs_scroll_x.set)
+    logs_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)      # last: it takes what the scrollbars leave
     logs_text.tag_configure("search_match", background="#3f3f46", foreground="#ffffff")
     logs_text.tag_configure("search_current", background="#facc15", foreground="#111827")
 
@@ -612,17 +620,20 @@ def show_logs_window(root, title, save_name, fetch_command, follow_command, time
             logs_text.insert(tk.END, content)
         elif show_empty_message:
             logs_text.insert(tk.END, "(No logs available)")
-        logs_text.see(tk.END)
+        logs_text.see("end-1c linestart")
         logs_text.config(state=tk.DISABLED)
         schedule_search_refresh()
 
         if status_text is not None:
             status_label.config(text=status_text, style=status_style)
 
-    def append_log_line(line):
+    def append_log_lines(lines):
         logs_text.config(state=tk.NORMAL)
-        logs_text.insert(tk.END, line)
-        logs_text.see(tk.END)
+        logs_text.insert(tk.END, ''.join(lines))
+        excess = int(logs_text.index("end-1c").split(".")[0]) - _MAX_FOLLOW_LINES
+        if excess > 0:      # a log followed for hours must not fill the memory
+            logs_text.delete("1.0", f"{excess + 1}.0")
+        logs_text.see("end-1c linestart")
         logs_text.config(state=tk.DISABLED)
         if search_var.get().strip():
             schedule_search_refresh()
@@ -668,20 +679,20 @@ def show_logs_window(root, title, save_name, fetch_command, follow_command, time
 
         timestamps_flag = "--timestamps" if timestamps_var.get() else ""
 
-        def ui(callback):
+        def ui(callback, delay_ms=0):
             """Run on the Tk thread; the stream's reader thread may outlive the window."""
             try:
-                logs_window.after(0, callback)
+                logs_window.after(delay_ms, lambda: logs_window.winfo_exists() and callback())
             except (tk.TclError, RuntimeError):
                 pass     # the window (or the app) closed while the stream was still delivering
 
-        def on_line(line):
-            ui(lambda value=line: append_log_line(value))
+        on_line, flush = line_batcher(lambda ms, fn: ui(fn, ms), append_log_lines)
 
         token = follow_thread['token'] = object()
 
         def on_done(_output, _code, _cancelled):
             def finish():
+                flush()
                 if follow_thread['token'] is token and follow_thread['running']:
                     # the stream ended by itself (e.g. the container stopped): release the controls
                     follow_thread['running'] = False
@@ -752,7 +763,7 @@ def show_logs_window(root, title, save_name, fetch_command, follow_command, time
     ttk.Button(button_frame, text="Close", command=lambda: (stop_follow(), logs_window.destroy()),
               width=15).pack(side=tk.RIGHT, padx=5)
 
-    search_entry.bind("<KeyRelease>", perform_log_search)
+    search_entry.bind("<KeyRelease>", lambda e: schedule_search_refresh())
     search_entry.bind("<Return>", lambda e: go_to_search_match(1))
     search_entry.bind("<Shift-Return>", lambda e: go_to_search_match(-1))
     logs_window.bind("<Control-f>", lambda e: search_entry.focus_set() or "break")

@@ -52,5 +52,6 @@ def show_compose_projects(show_table_callback, show_loading_callback):
 
     async_run(
         DOCKER_COMPOSE_LS,
-        callback, sudo=True, sudo_password=get_sudo_password(), loading_callback=show_loading_callback
+        callback, sudo=True, sudo_password=get_sudo_password(), loading_callback=show_loading_callback,
+        report_errors=True
     )

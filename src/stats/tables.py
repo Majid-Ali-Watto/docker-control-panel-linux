@@ -125,7 +125,7 @@ def _fetch_stats(show_table_callback, show_loading_callback, display_manager, on
                 pass
         display_manager.live_stats_job = display_manager.output_container.after(
             _interval_ms(),
-            lambda: _fetch_stats(show_table_callback, show_loading_callback, display_manager, on_stopped)
+            lambda: _fetch_stats(show_table_callback, None, display_manager, on_stopped)   # no overlay over live numbers
         )
 
     def callback(result):
@@ -179,4 +179,4 @@ def show_docker_disk_storage_simple(show_table_callback, show_loading_callback):
         )
 
     async_run(DOCKER_DISK_STORAGE_SIMPLE, callback, sudo=True, sudo_password=get_sudo_password(),
-             loading_callback=show_loading_callback)
+             loading_callback=show_loading_callback, report_errors=True)

@@ -12,7 +12,7 @@ from pathlib import Path
 from tkinter import ttk
 from unittest.mock import patch, MagicMock
 
-from tests.test_buttons import _Base, FAKE_PW, _F_CONTAINER, _F_IMAGE, _F_VOLUME, _F_COMPOSE, _sync_thread
+from tests.test_buttons import _Base, FAKE_PW, _F_CONTAINER, _F_IMAGE, _F_VOLUME, _F_COMPOSE, _sync_thread, _fake_async
 from tests.test_new_features import _ConfigDir
 from src.utils.utils import CmdOutput
 
@@ -101,7 +101,8 @@ class TestCommandBuilders(unittest.TestCase):
         from src.containers.dialogs import replace_container_command
         cmd = replace_container_command("web", "docker run -d nginx", was_running=True)
         self.assertEqual(cmd, "docker stop web && docker rename web web-old && if docker run -d nginx; "
-                              "then docker rm web-old; else docker rename web-old web && docker start web; "
+                              "then docker rm web-old; else docker rm -f web >/dev/null 2>&1; "
+                              "docker rename web-old web && docker start web; "
                               "false; fi")
         self.assertNotIn("docker start", replace_container_command("web", "x", was_running=False))
 
@@ -199,7 +200,7 @@ class TestImageUpdates(_Base):
             return _out(json.dumps([{"RepoDigests": [f"x@sha256:{'aaa' if 'nginx' in ref else 'old'}"]}]))
 
         shown = []
-        with patch.object(tables, "async_run", side_effect=lambda cmd, cb, **kw: cb(listing)), \
+        with patch.object(tables, "async_run", side_effect=_fake_async(listing)), \
                 patch.object(tables, "run_cmd", side_effect=fake_run):
             tables.check_image_updates(lambda *a: shown.append(a), MagicMock())
         columns, rows, table_type, title = shown[0][:4]
@@ -393,7 +394,7 @@ class TestRowActions(_Base):
             buttons['restore_volume'].invoke()
         self.assertIn("Its current data is deleted", confirm.call_args[0][2])
         self.assertEqual(run.call_args[0][0], "docker run --rm -v myvol:/volume -v /b/myvol.tar.gz:/backup.tar.gz:ro "
-                                              "alpine sh -c 'find /volume -mindepth 1 -delete && tar xzf "
+                                              "alpine sh -c 'tar tzf /backup.tar.gz >/dev/null && find /volume -mindepth 1 -delete && tar xzf "
                                               "/backup.tar.gz -C /volume'")
 
     @patch('src.shared.item_actions.run_docker_cmd')
@@ -506,6 +507,74 @@ class TestComposeEditor(_Base):
             self.root.update()
         ask.assert_called_once()
         self.assertNotIn("nonsense", Path(self.path).read_text())
+
+
+class TestBackgroundWork(unittest.TestCase):
+    """async_run ordering, load errors, stream batching, password check."""
+
+    def setUp(self):
+        from src.utils import utils
+        self.utils = utils
+        for p in (patch.object(utils, "startThreadForTask", side_effect=_sync_thread),
+                  patch.dict(utils._current_operation, {"event": None}),
+                  patch.dict(utils._error_reporter, {"show": None}), patch.dict(utils._ui_dispatcher, {"run": None})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_callback_starting_another_run_does_not_leave_the_spinner_on(self):
+        loading = []
+        with patch.object(self.utils, "run_cmd", return_value=_out("x")):
+            self.utils.async_run("a", lambda _r: self.utils.async_run("b", lambda _r: None),
+                                 loading_callback=loading.append)
+        self.assertEqual(loading, [True, False])
+
+    def test_result_is_dropped_when_the_view_changed_before_delivery(self):
+        queued, got = [], []
+        self.utils._ui_dispatcher["run"] = queued.append
+        with patch.object(self.utils, "run_cmd", return_value=_out("x")):
+            self.utils.async_run("a", got.append)
+        self.utils.cancel_current_operation()
+        queued.pop()()
+        self.assertEqual(got, [])
+
+    def test_failed_list_goes_to_the_error_reporter(self):
+        errors, rows = [], []
+        self.utils.set_error_reporter(errors.append)
+        with patch.object(self.utils, "run_cmd", return_value=_out("daemon is down", 1)):
+            self.utils.async_run("a", rows.append, report_errors=True)
+            self.utils.async_run("a", rows.append)
+        self.assertEqual((errors, rows), (["daemon is down"], ["daemon is down"]))
+
+        def prepare(_result):
+            raise RuntimeError("containers unreadable")
+        with patch.object(self.utils, "run_cmd", return_value=_out("ok")):
+            self.utils.async_run("a", rows.append, prepare=prepare, report_errors=True)
+        self.assertEqual(errors[-1], "containers unreadable")
+
+    def test_lines_are_delivered_in_batches(self):
+        from src.utils.threads import line_batcher
+        scheduled, got = [], []
+        on_line, flush = line_batcher(lambda ms, fn: scheduled.append(fn), got.append)
+        for line in "abc":
+            on_line(line)
+        self.assertEqual(len(scheduled), 1)
+        scheduled[0]()
+        on_line("d")
+        flush()
+        self.assertEqual(got, [["a", "b", "c"], ["d"]])
+
+    def test_sudo_password_is_checked_through_stdin(self):
+        with patch.object(self.utils.subprocess, "run") as run:
+            run.return_value = MagicMock(returncode=1, stderr="sudo: 1 incorrect password attempt\n")
+            self.assertIn("incorrect", self.utils.sudo_password_error("nope"))
+            self.assertNotIn("nope", run.call_args[0][0])
+            run.return_value = MagicMock(returncode=0, stderr="")
+            self.assertIsNone(self.utils.sudo_password_error("right"))
+
+    def test_images_are_not_called_unused_when_containers_cannot_be_read(self):
+        from src.images import tables
+        with patch.object(tables, "run_cmd", return_value=_out("denied", 1)), self.assertRaises(RuntimeError):
+            tables._split_used_images("nginx\tlatest\tid1\t10MB")
 
 
 class TestWiring(unittest.TestCase):

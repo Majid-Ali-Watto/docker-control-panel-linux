@@ -45,7 +45,7 @@ from src.config.config_menu import get_menu_structure, VIEW_BUTTONS
 from src.utils import terminals
 from src.utils.utils import (
     check_docker_installed, is_docker_running, check_terminal_installed, docker_needs_sudo, notify,
-    set_ui_dispatcher,
+    set_ui_dispatcher, set_error_reporter,
 )
 from src.config.config_manager import (
     has_saved_password, load_selected_theme, save_selected_theme, password_storage,
@@ -158,6 +158,7 @@ class DockerGUI:
         )
         # async_run results (table loads, command output) are applied on the Tk thread
         set_ui_dispatcher(lambda fn: self.root.after(0, fn))
+        set_error_reporter(self._show_load_error)
 
         self._set_window_icon()
 
@@ -233,7 +234,7 @@ class DockerGUI:
         
         # Initialize status (checked off the Tk thread: `docker info` can take seconds)
         self.docker_status_var.set("Docker Status: Checking…")
-        update_docker_status(self.root, self.docker_status_var)
+        self._poll_docker_status()
         
         # Auto-select Docker category
         self.select_initial_category()
@@ -242,6 +243,32 @@ class DockerGUI:
         self.health_monitor = HealthMonitor(self.root, self._on_container_health)
         self.health_monitor.start()
         schedule_cleanup(self.root, self._on_auto_cleanup)
+
+    def _poll_docker_status(self):
+        """Keep the sidebar status true when Docker is started or stopped outside the app."""
+        update_docker_status(self.root, self.docker_status_var)
+        self.root.after(60_000, self._poll_docker_status)
+
+    def _show_load_error(self, result):
+        self.display_manager.show_text_output(f"Docker could not load this list\n\n{result}")
+        self.display_manager.set_status("✖ Loading failed — details shown above", "error")
+
+    def _reload(self, category, show):
+        """Reload callback for work that ends later (pull, build, load …): only while `category` is
+        still open, so a finished pull never replaces the screen the user moved on to."""
+        def run():
+            if self.active_category == category:
+                show(self.display_manager.show_table, self.show_loading)
+        return run
+
+    def _report(self, category):
+        """Output callback for such work: the text area while `category` is open, else the status bar."""
+        def run(text):
+            if self.active_category == category:
+                self.display_manager.show_text_output(text)
+            else:
+                self.display_manager.set_status(" ".join(text.split())[:160])
+        return run
 
     def _on_container_health(self, problems, newly_bad):
         """Badge the sidebar's Containers button with the number of problem containers."""
@@ -388,7 +415,7 @@ class DockerGUI:
                                        self.show_loading, self.display_manager.show_text_output),
             lambda: restart_docker_service(self.root, self.docker_status_var, 
                                           self.show_loading, self.display_manager.show_text_output),
-            lambda: clean_all_resources(self.display_manager.show_text_output, self.root, self.show_loading),
+            lambda: clean_all_resources(self._report("Docker"), self.root, self.show_loading),
             lambda: show_all_containers(self.display_manager.show_table, self.show_loading),
             lambda: show_running_containers(self.display_manager.show_table, self.show_loading),
             lambda: show_stopped_containers(self.display_manager.show_table, self.show_loading),
@@ -400,19 +427,19 @@ class DockerGUI:
             lambda: show_images(self.display_manager.show_table, self.show_loading),
             lambda: show_used_images(self.display_manager.show_table, self.show_loading),
             lambda: show_unused_images(self.display_manager.show_table, self.show_loading),
-            lambda: pull_image_dialog(self.root, lambda: show_images(self.display_manager.show_table, self.show_loading)),
-            lambda: search_hub_dialog(self.root, lambda: show_images(self.display_manager.show_table, self.show_loading), self.display_manager.show_text_output),
+            lambda: pull_image_dialog(self.root, self._reload("Images", show_images)),
+            lambda: search_hub_dialog(self.root, self._reload("Images", show_images), self.display_manager.show_text_output),
             lambda: reopen_latest_pull_status_window(self.root),
             lambda: build_image_dialog(
                 self.root,
-                self.display_manager.show_text_output,
-                lambda: show_images(self.display_manager.show_table, self.show_loading),
+                self._report("Images"),
+                self._reload("Images", show_images),
             ),
             lambda: reopen_latest_build_status_window(self.root),
             lambda: load_image_dialog(
                 self.root,
-                self.display_manager.show_text_output,
-                lambda: show_images(self.display_manager.show_table, self.show_loading),
+                self._report("Images"),
+                self._reload("Images", show_images),
             ),
             lambda: prune_images(self.display_manager.show_text_output, self.root, self.show_loading),
             lambda: delete_all_images(self.display_manager.show_text_output, self.root, self.show_loading),
@@ -421,8 +448,8 @@ class DockerGUI:
             lambda: show_unused_volumes(self.display_manager.show_table, self.show_loading),
             lambda: create_volume_dialog(
                 self.root,
-                self.display_manager.show_text_output,
-                lambda: show_volumes(self.display_manager.show_table, self.show_loading),
+                self._report("Volumes"),
+                self._reload("Volumes", show_volumes),
             ),
             lambda: prune_volumes(self.display_manager.show_text_output, self.root, self.show_loading),
             lambda: delete_used_volumes(self.display_manager.show_text_output, self.root, self.show_loading),
@@ -430,15 +457,15 @@ class DockerGUI:
             lambda: show_networks(self.display_manager.show_table, self.show_loading),
             lambda: create_network_dialog(
                 self.root,
-                self.display_manager.show_text_output,
-                lambda: show_networks(self.display_manager.show_table, self.show_loading),
+                self._report("Networks"),
+                self._reload("Networks", show_networks),
             ),
             lambda: prune_networks(self.display_manager.show_text_output, self.root, self.show_loading),
             lambda: show_compose_projects(self.display_manager.show_table, self.show_loading),
             lambda: compose_up_from_file_dialog(
                 self.root,
-                self.display_manager.show_text_output,
-                lambda: show_compose_projects(self.display_manager.show_table, self.show_loading),
+                self._report("Compose"),
+                self._reload("Compose", show_compose_projects),
                 self.show_loading,
             ),
             lambda: show_containers_with_stats(self.display_manager.show_table, self.show_loading, self.display_manager),
@@ -447,8 +474,8 @@ class DockerGUI:
             lambda: show_dangling_images(self.display_manager.show_table, self.show_loading),
             lambda: import_image_dialog(
                 self.root,
-                self.display_manager.show_text_output,
-                lambda: show_images(self.display_manager.show_table, self.show_loading),
+                self._report("Images"),
+                self._reload("Images", show_images),
             ),
             lambda: registry_dialog(self.root),
             lambda: show_system_info(self.display_manager.show_text_output, self.show_loading),
@@ -688,13 +715,13 @@ class DockerGUI:
             insertbackground=palette["field_text"],
             relief=tk.FLAT, borderwidth=0, padx=8, pady=6
         )
-        text_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        
+
         scroll_y = ttk.Scrollbar(text_frame, orient=tk.VERTICAL, command=text_widget.yview)
         scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
         scroll_x = ttk.Scrollbar(text_frame, orient=tk.HORIZONTAL, command=text_widget.xview)
         scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
         text_widget.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
+        text_widget.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)     # last: it takes what the scrollbars leave
         
         return text_frame, text_widget
     
@@ -725,7 +752,7 @@ class DockerGUI:
         """Setup action buttons for selected items"""
         action_buttons, action_label = create_selected_item_actions(
             action_frame, self.root, self.display_manager,
-            lambda: show_images(self.display_manager.show_table, self.show_loading),
+            self._reload("Images", show_images),
             self.show_loading,
         )
         self.display_manager.set_action_buttons(action_buttons, action_label)
@@ -938,8 +965,10 @@ class DockerGUI:
         for i, (text, cmd) in enumerate(buttons):
             def make_command(command, btn_text):
                 def wrapper():
-                    # Reset all button styles
-                    if self.active_button:
+                    self.display_manager.set_status("Ready")     # the last result belongs to the last action
+                    # A dialog or bulk action leaves the list that stays on screen highlighted
+                    is_view = btn_text in VIEW_BUTTONS.get(category, ()) or category == "System"
+                    if self.active_button and is_view:
                         self.active_button.state(['!pressed'])
                         t_lower = self.active_button.cget('text').lower()
                         if any(w in t_lower for w in _DANGER_WORDS):
@@ -953,7 +982,7 @@ class DockerGUI:
 
                     # Highlight current button
                     btn = self.category_buttons.get(btn_text)
-                    if btn:
+                    if btn and is_view:
                         btn.configure(style=ACTIVE_STYLE)
                         self.active_button = btn
                     

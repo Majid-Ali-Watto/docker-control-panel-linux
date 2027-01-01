@@ -85,4 +85,4 @@ def show_problem_containers(show_table_callback, show_loading_callback):
                             'container', "Problem Containers", False)
 
     async_run(DOCKER_PS_ALL, callback, sudo=True, sudo_password=get_sudo_password(),
-              loading_callback=show_loading_callback)
+              loading_callback=show_loading_callback, report_errors=True)

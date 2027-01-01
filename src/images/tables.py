@@ -48,74 +48,42 @@ def show_dangling_images(show_table_callback, show_loading_callback):
     )
 
 
-def show_unused_images(show_table_callback, show_loading_callback, append=False):
-    """Show unused images"""
+def _split_used_images(result):
+    """(used rows, unused rows) of an image list, read with one `docker inspect` for all containers.
+    Raises RuntimeError when the containers cannot be read: every image would look unused."""
+    rows = [parts for parts in (line.split('\t') for line in result.splitlines() if line.strip()) if len(parts) >= 4]
+    sudo_pw = get_sudo_password()
+    container_ids = run_cmd(DOCKER_PS_IDS_ALL, sudo=True, sudo_password=sudo_pw)
+    if getattr(container_ids, "returncode", 0):
+        raise RuntimeError(container_ids)
+    used = set()
+    if container_ids.strip():
+        # a container removed meanwhile only adds an error line; the other IDs are still printed
+        for image_id in run_cmd(DOCKER_INSPECT_IMAGE.format(container_id=' '.join(container_ids.split())),
+                                sudo=True, sudo_password=sudo_pw).split():
+            used.add(image_id.replace('sha256:', '')[:12])
+    return [r for r in rows if r[2][:12] in used], [r for r in rows if r[2][:12] not in used]
+
+
+def _show_images_by_use(show_table_callback, show_loading_callback, used, title, append):
     if not check_docker_running(): return
-
-    def callback(result):
-        all_image_rows = []
-        for line in result.split('\n'):
-            if line.strip():
-                parts = line.split('\t')
-                if len(parts) >= 4:
-                    all_image_rows.append(parts)
-
-        sudo_pw = get_sudo_password()
-        container_ids = run_cmd(DOCKER_PS_IDS_ALL, sudo=True, sudo_password=sudo_pw).strip()
-        used_image_ids = set()
-
-        if container_ids:
-            for container_id in container_ids.split('\n'):
-                if container_id.strip():
-                    image_sha = run_cmd(f"docker inspect --format='{{{{.Image}}}}' {container_id.strip()}", sudo=True, sudo_password=sudo_pw).strip()
-                    if image_sha:
-                        image_sha = image_sha.replace('sha256:', '')
-                        used_image_ids.add(image_sha)
-                        used_image_ids.add(image_sha[:12])
-
-        unused_rows = [row for row in all_image_rows if row[2] not in used_image_ids]
-        show_table_callback(["REPOSITORY", "TAG", "IMAGE ID", "SIZE", "CREATED"], unused_rows,
-                          'image', "Unused Images", append)
-
     async_run(
         DOCKER_IMAGES_ALL,
-        callback, sudo=True, sudo_password=get_sudo_password(), loading_callback=show_loading_callback
+        lambda rows: show_table_callback(["REPOSITORY", "TAG", "IMAGE ID", "SIZE", "CREATED"], rows,
+                                         'image', title, append),
+        sudo=True, sudo_password=get_sudo_password(), loading_callback=show_loading_callback,
+        prepare=lambda result: _split_used_images(result)[0 if used else 1], report_errors=True,
     )
+
+
+def show_unused_images(show_table_callback, show_loading_callback, append=False):
+    """Show unused images"""
+    _show_images_by_use(show_table_callback, show_loading_callback, False, "Unused Images", append)
 
 
 def show_used_images(show_table_callback, show_loading_callback, append=False):
     """Show used images"""
-    if not check_docker_running(): return
-
-    def callback(result):
-        all_image_rows = []
-        for line in result.split('\n'):
-            if line.strip():
-                parts = line.split('\t')
-                if len(parts) >= 4:
-                    all_image_rows.append(parts)
-
-        sudo_pw = get_sudo_password()
-        container_ids = run_cmd(DOCKER_PS_IDS_ALL, sudo=True, sudo_password=sudo_pw).strip()
-        used_image_ids = set()
-
-        if container_ids:
-            for container_id in container_ids.split('\n'):
-                if container_id.strip():
-                    image_sha = run_cmd(DOCKER_INSPECT_IMAGE.format(container_id=container_id.strip()), sudo=True, sudo_password=sudo_pw).strip()
-                    if image_sha:
-                        image_sha = image_sha.replace('sha256:', '')
-                        used_image_ids.add(image_sha)
-                        used_image_ids.add(image_sha[:12])
-
-        used_rows = [row for row in all_image_rows if row[2] in used_image_ids]
-        show_table_callback(["REPOSITORY", "TAG", "IMAGE ID", "SIZE", "CREATED"], used_rows,
-                          'image', "Used Images", append)
-
-    async_run(
-        DOCKER_IMAGES_ALL,
-        callback, sudo=True, sudo_password=get_sudo_password(), loading_callback=show_loading_callback
-    )
+    _show_images_by_use(show_table_callback, show_loading_callback, True, "Used Images", append)
 
 
 UPDATE_AVAILABLE = "update available"
@@ -163,14 +131,16 @@ def check_image_updates(show_table_callback, show_loading_callback):
     asks the registry for the tag's digest (on Docker Hub this counts toward its pull rate limit)."""
     if not check_docker_running(): return
 
-    def callback(result):
+    def check(result):   # minutes with many images: never on the Tk thread
         rows = [line.split("\t") for line in result.splitlines() if line.strip()]
         rows = [r for r in rows if len(r) >= 3 and "<none>" not in (r[0], r[1])]
         with ThreadPoolExecutor(max_workers=4) as pool:
             checked = list(pool.map(_check_image, rows))
         checked.sort(key=lambda r: r[4] != UPDATE_AVAILABLE)   # updates first, docker's order otherwise
-        show_table_callback(["REPOSITORY", "TAG", "IMAGE ID", "SIZE", "UPDATE", "CREATED"], checked,
-                            'image', "Image Updates", False)
+        return checked
 
-    async_run(DOCKER_IMAGES_ALL, callback, sudo=True, sudo_password=get_sudo_password(),
-              loading_callback=show_loading_callback)
+    async_run(DOCKER_IMAGES_ALL,
+              lambda checked: show_table_callback(["REPOSITORY", "TAG", "IMAGE ID", "SIZE", "UPDATE", "CREATED"],
+                                                  checked, 'image', "Image Updates", False),
+              sudo=True, sudo_password=get_sudo_password(), loading_callback=show_loading_callback,
+              prepare=check, report_errors=True)

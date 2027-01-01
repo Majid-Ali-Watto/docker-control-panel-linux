@@ -75,6 +75,15 @@ def _sync_thread(fn):
     fn()
 
 
+def _fake_async(output):
+    """async_run stand-in: `prepare` first, as the worker does, then the callback. `output` is the
+    command's text, or {command: text}."""
+    def run(cmd, cb, prepare=None, **_):
+        text = output[cmd] if isinstance(output, dict) else output
+        cb(prepare(text) if prepare else text)
+    return run
+
+
 def _table_cb():
     """Return (callback, calls-list). Callback stores positional args."""
     calls = []
@@ -370,8 +379,8 @@ _FAKE_DF_VOLUMES = (
 
 class TestVolumeButtons(_Base):
 
-    def _async_with_df(self, *args, **_):
-        args[1](_FAKE_DF_VOLUMES)
+    _async_with_df = staticmethod(_fake_async({DOCKER_VOLUME_LS_IDS: 'vol1\nvol2\n',
+                                               DOCKER_DISK_USAGE_VERBOSE: _FAKE_DF_VOLUMES}))
 
     @patch('src.volumes.tables.check_docker_running', return_value=True)
     @patch('src.volumes.tables.run_cmd', return_value='')
@@ -380,8 +389,9 @@ class TestVolumeButtons(_Base):
         from src.volumes.tables import show_volumes
         with patch('src.volumes.tables.async_run', side_effect=self._async_with_df):
             show_volumes(cb, self.show_loading)
-        self.assertTrue(calls)
         self.assertIn('VOLUME NAME', calls[0]['columns'])
+        # names at once, the slow sizes in a second pass
+        self.assertEqual([[r[2] for r in c['rows']] for c in calls], [['…', '…'], ['50MB', '20MB']])
 
     @patch('src.volumes.tables.check_docker_running', return_value=True)
     @patch('src.volumes.tables.run_cmd', return_value='')
@@ -395,13 +405,14 @@ class TestVolumeButtons(_Base):
         self.assertEqual(len(unused), len(calls[0]['rows']))
 
     @patch('src.volumes.tables.check_docker_running', return_value=True)
-    @patch('src.volumes.tables.run_cmd', return_value='container1')
+    @patch('src.volumes.tables.run_cmd', side_effect=[
+        'web\ndb', '/web\t[{"Type": "volume", "Name": "vol1"}]\n/db\t[{"Type": "volume", "Name": "vol1"}]'])
     def test_show_used_volumes(self, *_):
         cb, calls = _table_cb()
         from src.volumes.tables import show_used_volumes
         with patch('src.volumes.tables.async_run', side_effect=self._async_with_df):
             show_used_volumes(cb, self.show_loading)
-        self.assertTrue(calls)
+        self.assertEqual(calls[-1]['rows'], [['vol1', '2', '50MB', 'web, db']])
 
     @patch('src.volumes.actions.check_docker_running', return_value=True)
     @patch('src.utils.utils.startThreadForTask', side_effect=_sync_thread)
@@ -761,7 +772,7 @@ class TestTableCommandRouting(_Base):
     def test_volumes_uses_correct_command(self, mock_async, *_):
         from src.volumes.tables import show_volumes
         show_volumes(MagicMock(), self.show_loading)
-        self.assertEqual(mock_async.call_args[0][0], DOCKER_DISK_USAGE_VERBOSE)
+        self.assertEqual(mock_async.call_args[0][0], DOCKER_VOLUME_LS_IDS)
 
     @patch('src.volumes.tables.check_docker_running', return_value=True)
     @patch('src.volumes.tables.get_sudo_password', return_value=FAKE_PW)
@@ -769,7 +780,7 @@ class TestTableCommandRouting(_Base):
     def test_used_volumes_uses_correct_command(self, mock_async, *_):
         from src.volumes.tables import show_used_volumes
         show_used_volumes(MagicMock(), self.show_loading)
-        self.assertEqual(mock_async.call_args[0][0], DOCKER_DISK_USAGE_VERBOSE)
+        self.assertEqual(mock_async.call_args[0][0], DOCKER_VOLUME_LS_IDS)
 
     @patch('src.volumes.tables.check_docker_running', return_value=True)
     @patch('src.volumes.tables.get_sudo_password', return_value=FAKE_PW)
@@ -777,7 +788,7 @@ class TestTableCommandRouting(_Base):
     def test_unused_volumes_uses_correct_command(self, mock_async, *_):
         from src.volumes.tables import show_unused_volumes
         show_unused_volumes(MagicMock(), self.show_loading)
-        self.assertEqual(mock_async.call_args[0][0], DOCKER_DISK_USAGE_VERBOSE)
+        self.assertEqual(mock_async.call_args[0][0], DOCKER_VOLUME_LS_IDS)
 
     @patch('src.compose.tables.check_docker_running', return_value=True)
     @patch('src.compose.tables.get_sudo_password', return_value=FAKE_PW)
@@ -822,7 +833,7 @@ class TestTableCommandRouting(_Base):
         cb, _ = _table_cb()
         from src.images.tables import show_unused_images
         with patch('src.images.tables.async_run',
-                   side_effect=lambda *args, **_: args[1](_FAKE_IMAGE_ROWS)):
+                   side_effect=_fake_async(_FAKE_IMAGE_ROWS)):
             show_unused_images(cb, self.show_loading)
         mock_run.assert_called_once_with(DOCKER_PS_IDS_ALL, sudo=True, sudo_password=FAKE_PW)
 
@@ -833,7 +844,7 @@ class TestTableCommandRouting(_Base):
         cb, _ = _table_cb()
         from src.images.tables import show_used_images
         with patch('src.images.tables.async_run',
-                   side_effect=lambda *args, **_: args[1](_FAKE_IMAGE_ROWS)):
+                   side_effect=_fake_async(_FAKE_IMAGE_ROWS)):
             show_used_images(cb, self.show_loading)
         mock_run.assert_called_once_with(DOCKER_PS_IDS_ALL, sudo=True, sudo_password=FAKE_PW)
 
@@ -844,7 +855,7 @@ class TestTableCommandRouting(_Base):
         cb, _ = _table_cb()
         from src.volumes.tables import show_volumes
         with patch('src.volumes.tables.async_run',
-                   side_effect=lambda *args, **_: args[1](_FAKE_DF_VOLUMES)):
+                   side_effect=TestVolumeButtons._async_with_df):
             show_volumes(cb, self.show_loading)
         mock_run.assert_called_once_with(DOCKER_PS_NAMES_ALL, sudo=True, sudo_password=FAKE_PW)
 
@@ -874,6 +885,17 @@ class TestCleanAllResources(_Base):
         self.assertIn(DOCKER_RM_ALL_SAFE, commands_called)
         self.assertIn(DOCKER_RMI_ALL_SAFE, commands_called)
         self.assertIn(DOCKER_VOLUME_RM_ALL_SAFE, commands_called)
+        self.assertEqual(self.output[-1], "All resources cleaned!")
+
+    @patch('src.docker.actions.check_docker_running', return_value=True)
+    @patch('src.docker.actions.get_sudo_password', return_value=FAKE_PW)
+    @patch('src.ui.ui_components.confirm_action_dialog', return_value=True)
+    def test_clean_all_reports_what_is_left_and_cannot_be_interrupted(self, *_):
+        from src.docker.actions import clean_all_resources
+        with patch('src.docker.actions.async_run', side_effect=lambda cmd, cb, **_: cb('abc123')) as run:
+            clean_all_resources(self.show_output, parent=self.root)
+        self.assertIn('Not everything could be removed', self.output[-1])
+        self.assertTrue(all(c[1]['cancellable'] is False for c in run.call_args_list))
 
     @patch('src.docker.actions.check_docker_running', return_value=True)
     @patch('src.ui.ui_components.confirm_action_dialog', return_value=False)
@@ -1082,12 +1104,8 @@ class TestSelectedItemActions(_Base):
         btns = self._build(self._dm('image', _F_IMAGE))
         btns['delete_image'].invoke()
         cmd = mock_run.call_args[0][0]
-        self.assertIn('docker rmi', cmd)
-        self.assertIn('img1234567890', cmd)
-        self.assertEqual(
-            DOCKER_IMAGE_RM.replace('{images}', 'img1234567890'),
-            cmd,
-        )
+        # by tag: the ID would remove every other tag of the image too
+        self.assertEqual(cmd, DOCKER_IMAGE_RM.format(images='nginx:latest'))
 
     @patch('src.shared.item_actions.confirm_action_dialog', return_value=False)
     @patch('src.shared.item_actions.run_docker_cmd')
@@ -1342,15 +1360,15 @@ class TestInspectCallbackRouting(_Base):
         from src.images.tables import show_used_images
         fake_images = 'nginx\tlatest\tabc123def456\t100MB'
         with patch('src.images.tables.async_run',
-                   side_effect=lambda *args, **_: args[1](fake_images)), \
+                   side_effect=_fake_async(fake_images)), \
              patch('src.images.tables.run_cmd',
-                   side_effect=['c1a2b3', 'sha256:abc123def456']) as mock_run:
+                   side_effect=['c1a2b3\nd4e5f6', 'sha256:abc123def456']) as mock_run:
             show_used_images(cb, self.show_loading)
         # First call: PS_IDS_ALL to discover which containers exist
         self.assertEqual(mock_run.call_args_list[0][0][0], DOCKER_PS_IDS_ALL)
-        # Second call: DOCKER_INSPECT_IMAGE for each container
+        # Second call: one DOCKER_INSPECT_IMAGE for all containers
         inspect_cmd = mock_run.call_args_list[1][0][0]
-        self.assertEqual(inspect_cmd, DOCKER_INSPECT_IMAGE.format(container_id='c1a2b3'))
+        self.assertEqual(inspect_cmd, DOCKER_INSPECT_IMAGE.format(container_id='c1a2b3 d4e5f6'))
 
     @patch('src.volumes.tables.check_docker_running', return_value=True)
     @patch('src.volumes.tables.get_sudo_password', return_value=FAKE_PW)
@@ -1358,15 +1376,15 @@ class TestInspectCallbackRouting(_Base):
         cb, _ = _table_cb()
         from src.volumes.tables import show_volumes
         with patch('src.volumes.tables.async_run',
-                   side_effect=lambda *args, **_: args[1](_FAKE_DF_VOLUMES)), \
+                   side_effect=TestVolumeButtons._async_with_df), \
              patch('src.volumes.tables.run_cmd',
-                   side_effect=['mycontainer', '[]']) as mock_run:
+                   side_effect=['web\ndb', '/web\t[]']) as mock_run:
             show_volumes(cb, self.show_loading)
         # First call: PS_NAMES_ALL to get container names
         self.assertEqual(mock_run.call_args_list[0][0][0], DOCKER_PS_NAMES_ALL)
-        # Second call: DOCKER_INSPECT_MOUNTS for each container name
+        # Second call: one DOCKER_INSPECT_MOUNTS for all containers
         mounts_cmd = mock_run.call_args_list[1][0][0]
-        self.assertEqual(mounts_cmd, DOCKER_INSPECT_MOUNTS.format(container_name='mycontainer'))
+        self.assertEqual(mounts_cmd, DOCKER_INSPECT_MOUNTS.format(container_name='web db'))
 
 
 # ===========================================================================
@@ -1590,7 +1608,7 @@ class TestDiskUsageView(_TableFixture):
              patch('src.shared.item_actions.check_docker_running', return_value=True), \
              patch('src.shared.item_actions.confirm_action_dialog', return_value=True):
             self.btns['delete_image'].invoke()
-        self.assertIn('abc123def456', mock_run.call_args[0][0])
+        self.assertIn('nginx:latest', mock_run.call_args[0][0])
 
     def test_relative_ages_sort_by_age(self):
         self.dm._sort_col = 0

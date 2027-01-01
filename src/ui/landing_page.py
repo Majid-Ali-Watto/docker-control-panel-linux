@@ -148,7 +148,7 @@ class LandingPage(ttk.Frame):
             button.pack(side=tk.LEFT, padx=(0, 8))
             if label in self._button_tips:
                 Tooltip(button, self._button_tips[label])
-        ttk.Label(frame, text="Needs sudo — the saved password is used.", style="Muted.TLabel",
+        ttk.Label(frame, text="Needs sudo", style="Muted.TLabel",
                   font=("Arial", 8)).pack(side=tk.RIGHT)
 
     def _card(self, parent, category, icon, description):

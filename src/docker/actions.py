@@ -17,7 +17,8 @@ from src.docker.commands import (
     DOCKER_RM_ALL, DOCKER_RMI_ALL,
     DOCKER_VOLUME_PRUNE, DOCKER_VOLUME_LS_IDS, DOCKER_VOLUME_LS_DANGLING, DOCKER_VOLUME_RM_ALL,
     DOCKER_STOP_ALL_SAFE, DOCKER_RM_ALL_SAFE, DOCKER_RMI_ALL_SAFE, DOCKER_VOLUME_RM_ALL_SAFE,
-    DOCKER_IMAGE_PRUNE, DOCKER_NETWORK_PRUNE
+    DOCKER_IMAGE_PRUNE, DOCKER_NETWORK_PRUNE,
+    DOCKER_PS_IDS_ALL, DOCKER_IMAGES_IDS_ALL,
 )
 
 
@@ -123,18 +124,17 @@ def clean_all_resources(show_text_output_callback, parent=None, show_loading_cal
         if show_loading_callback:
             show_loading_callback(True)
 
-        def done(r):
+        steps = [DOCKER_STOP_ALL_SAFE, DOCKER_RM_ALL_SAFE, DOCKER_RMI_ALL_SAFE, DOCKER_VOLUME_RM_ALL_SAFE,
+                 " && ".join((DOCKER_PS_IDS_ALL, DOCKER_IMAGES_IDS_ALL, DOCKER_VOLUME_LS_IDS))]   # what is left
+
+        def run_next(left=""):
+            if steps:   # not cancellable: opening another screen must not stop half-way
+                async_run(steps.pop(0), run_next, sudo=True, sudo_password=get_sudo_password(), cancellable=False)
+                return
             if show_loading_callback:
                 show_loading_callback(False)
-            show_text_output_callback("All resources cleaned!")
+            show_text_output_callback(f"Not everything could be removed:\n\n{left}" if left.strip()
+                                      else "All resources cleaned!")
 
         show_text_output_callback("Stopping all containers...\n")
-        async_run(DOCKER_STOP_ALL_SAFE,
-                 lambda r: async_run(DOCKER_RM_ALL_SAFE,
-                                    lambda r: async_run(DOCKER_RMI_ALL_SAFE,
-                                                       lambda r: async_run(DOCKER_VOLUME_RM_ALL_SAFE,
-                                                                          done,
-                                                                          sudo=True, sudo_password=get_sudo_password()),
-                                                       sudo=True, sudo_password=get_sudo_password()),
-                                    sudo=True, sudo_password=get_sudo_password()),
-                 sudo=True, sudo_password=get_sudo_password())
+        run_next()

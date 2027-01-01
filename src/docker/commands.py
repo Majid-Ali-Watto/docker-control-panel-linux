@@ -68,7 +68,7 @@ DOCKER_CP_TO = "docker cp {src} {container}:{dest}"
 DOCKER_CONTAINER_UPDATE = "docker update{options} {container}"
 DOCKER_CONTAINER_PRUNE = "docker container prune -f{filters}"
 DOCKER_CONTAINER_REPLACE = ("docker stop {old} && docker rename {old} {backup} && "
-                            "if {run}; then docker rm {backup}; else docker rename {backup} {old}{restart}; false; fi")
+                            "if {run}; then docker rm {backup}; else docker rm -f {old} >/dev/null 2>&1; docker rename {backup} {old}{restart}; false; fi")
 
 # Image commands
 DOCKER_IMAGES_ALL = "docker images --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}\t{{.CreatedAt}}'"
@@ -99,7 +99,7 @@ DOCKER_VOLUME_RM = "docker volume rm {volumes}"
 DOCKER_VOLUME_INSPECT = "docker volume inspect {volume}"
 DOCKER_VOLUME_BACKUP = "docker run --rm -v {volume}:/volume:ro -v {backup_dir}:/backup alpine tar czf /backup/{archive} -C /volume ."
 DOCKER_VOLUME_RESTORE = ("docker run --rm -v {volume}:/volume -v {archive}:/backup.tar.gz:ro alpine "
-                         "sh -c 'find /volume -mindepth 1 -delete && tar xzf /backup.tar.gz -C /volume'")
+                         "sh -c 'tar tzf /backup.tar.gz >/dev/null && find /volume -mindepth 1 -delete && tar xzf /backup.tar.gz -C /volume'")
 
 # Network commands
 DOCKER_NETWORK_LS = "docker network ls --format '{{.ID}}\t{{.Name}}\t{{.Driver}}\t{{.Scope}}\t{{.CreatedAt}}'"
@@ -135,7 +135,7 @@ DOCKER_COMPOSE_SERVICE_LOGS_FOLLOW = "docker compose {files} logs --tail {lines}
 
 # Inspect commands
 DOCKER_INSPECT_IMAGE = "docker inspect --format='{{{{.Image}}}}' {container_id}"
-DOCKER_INSPECT_MOUNTS = "docker inspect --format='{{{{json .Mounts}}}}' {container_name}"
+DOCKER_INSPECT_MOUNTS = "docker inspect --format='{{{{.Name}}}}\t{{{{json .Mounts}}}}' {container_name}"
 DOCKER_INSPECT_ANCESTOR = "docker ps -a --filter ancestor={image_id} --format '{{{{.ID}}}}'"
 
 # Registry commands

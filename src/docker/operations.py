@@ -6,6 +6,7 @@ Core Docker command execution and basic operations.
 import os
 import signal
 import subprocess
+from collections import deque
 
 from src.utils.utils import async_run, apply_engine, sudo_command
 from src.utils.threads import startThreadForTask
@@ -18,7 +19,8 @@ def run_docker_cmd(cmd, sudo=False, sudo_password=None, callback=None, loading_c
 
 
 def stream_docker_cmd(cmd, sudo=False, sudo_password=None, output_callback=None, complete_callback=None):
-    """Run docker command asynchronously and stream combined stdout/stderr lines."""
+    """Run docker command asynchronously and stream combined stdout/stderr lines. `complete_callback`
+    gets only the last lines: a followed log or event stream can run for days."""
     controller = {
         'process': None,
         'cancelled': False,
@@ -27,7 +29,7 @@ def stream_docker_cmd(cmd, sudo=False, sudo_password=None, output_callback=None,
     def task():
         cmd_ = apply_engine(cmd)
         use_sudo = bool(sudo and sudo_password)
-        output_parts = []
+        output_parts = deque(maxlen=200)
         return_code = -1
         try:
             process = subprocess.Popen(
@@ -100,4 +102,5 @@ def show_table_command(cmd, columns, sudo=False, sudo_password=None, table_callb
         rows = [line.split("\t") for line in result.splitlines() if line]
         if table_callback:
             table_callback(columns, rows, table_type, table_title, append)
-    async_run(cmd, callback, sudo=sudo, sudo_password=sudo_password, loading_callback=loading_callback)
+    async_run(cmd, callback, sudo=sudo, sudo_password=sudo_password, loading_callback=loading_callback,
+              report_errors=True)

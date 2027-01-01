@@ -138,6 +138,7 @@ def compose_up_from_file_dialog(root, show_text_output_callback, refresh_callbac
             sudo_password=get_sudo_password(),
             callback=_on_compose_up_result,
             loading_callback=show_loading_callback,
+            cancellable=False,
         )
 
     def _on_compose_up_result(result):

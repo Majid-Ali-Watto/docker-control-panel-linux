@@ -10,6 +10,7 @@ from src.docker.actions import check_docker_running
 from src.docker.commands import DOCKER_EVENTS
 from src.docker.operations import stream_docker_cmd, cancel_stream
 from src.config.config_manager import get_sudo_password
+from src.utils.threads import line_batcher
 
 _TYPES = ["all", "container", "image", "volume", "network", "daemon"]
 _SINCE = {"Live only": "0s", "Last 10 minutes": "10m", "Last hour": "1h", "Last 24 hours": "24h"}
@@ -97,20 +98,21 @@ def events_dialog(root):
 
     state = {"controller": None, "token": None, "count": 0}
 
-    def ui(callback):
+    def ui(callback, delay_ms=0):
         try:
-            window.after(0, callback)
+            window.after(delay_ms, lambda: window.winfo_exists() and callback())
         except (tk.TclError, RuntimeError):
             pass     # the window (or the app) closed while the stream was still delivering
 
-    def append(line):
-        shown, tone = format_event(line)
+    def append(lines):
         text.config(state=tk.NORMAL)
-        text.insert(tk.END, shown + "\n", tone or ())
-        state["count"] += 1
+        for line in lines[-_MAX_LINES:]:
+            shown, tone = format_event(line)
+            text.insert(tk.END, shown + "\n", tone or ())
+            state["count"] += 1
         if state["count"] > _MAX_LINES:
-            text.delete("1.0", "2.0")
-            state["count"] -= 1
+            text.delete("1.0", f"{state['count'] - _MAX_LINES + 1}.0")
+            state["count"] = _MAX_LINES
         text.see(tk.END)
         text.config(state=tk.DISABLED)
 
@@ -125,11 +127,12 @@ def events_dialog(root):
         stop()
         token = state["token"] = object()
 
-        def on_line(line):
-            ui(lambda value=line: state["token"] is token and append(value))
+        on_line, flush = line_batcher(lambda ms, fn: ui(fn, ms),
+                                      lambda lines: state["token"] is token and append(lines))
 
         def on_done(_output, code, cancelled):
             def finish():
+                flush()
                 if state["token"] is token and not cancelled:
                     state["controller"] = state["token"] = None
                     toggle_btn.config(text="▶ Start")

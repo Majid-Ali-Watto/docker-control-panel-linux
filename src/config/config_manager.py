@@ -35,6 +35,7 @@ def _save_config(config):
     others, even briefly — it may hold the password) and renamed over the old one, so an
     interrupted write can never leave a truncated file that loads as {}."""
     CONFIG_DIR.mkdir(exist_ok=True)
+    os.chmod(CONFIG_DIR, 0o700)
     tmp = f"{CONFIG_FILE}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:

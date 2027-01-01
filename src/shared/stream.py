@@ -7,6 +7,7 @@ from tkinter import ttk
 
 from src.docker.operations import stream_docker_cmd, cancel_stream
 from src.utils.utils import run_cmd, notify
+from src.utils.threads import line_batcher
 from src.shared.helpers import _quote
 
 
@@ -35,8 +36,12 @@ def _refresh_stream_window(session):
     session['status_var'].set(_session_status_text(session))
     output_text = session['output_text']
     output_text.config(state=tk.NORMAL)
-    output_text.delete("1.0", tk.END)
-    output_text.insert(tk.END, ''.join(session['output_lines']))
+    lines = session['output_lines']
+    if session.get('shown', 0) > len(lines):     # retried: start over
+        output_text.delete("1.0", tk.END)
+        session['shown'] = 0
+    output_text.insert(tk.END, ''.join(lines[session.get('shown', 0):]))    # only what is new
+    session['shown'] = len(lines)
     output_text.see(tk.END)
     output_text.config(state=tk.DISABLED)
 
@@ -108,13 +113,13 @@ def _show_stream_session_window(root, session):
         fg="#d4d4d4",
         insertbackground="#d4d4d4",
     )
-    output_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
     scroll_y = ttk.Scrollbar(output_frame, orient=tk.VERTICAL, command=output_text.yview)
     scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
     scroll_x = ttk.Scrollbar(output_frame, orient=tk.HORIZONTAL, command=output_text.xview)
     scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
     output_text.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
+    output_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)      # last: it takes what the scrollbars leave
 
     footer = ttk.Frame(window)
     footer.pack(fill=tk.X, padx=10, pady=(0, 10))
@@ -147,6 +152,7 @@ def _show_stream_session_window(root, session):
     session['window'] = window
     session['status_var'] = status_var
     session['output_text'] = output_text
+    session['shown'] = 0
     session['cancel_btn'] = cancel_btn
     session['retry_btn'] = retry_btn
     _refresh_stream_window(session)
@@ -187,11 +193,14 @@ def _start_stream_session(root, title, command, sudo=False, sudo_password=None, 
         'retry_label': retry_label,
     }
 
-    def append_output(line):
-        session['output_lines'].append(line)
+    def append_output(lines):
+        session['output_lines'].extend(lines)
         _refresh_stream_window(session)
 
+    on_line, flush = line_batcher(root.after, append_output)
+
     def mark_complete(full_output, return_code, was_cancelled):
+        flush()
         session['return_code'] = return_code
         if was_cancelled:
             session['status'] = 'cancelled'
@@ -228,7 +237,7 @@ def _start_stream_session(root, title, command, sudo=False, sudo_password=None, 
             command,
             sudo=sudo,
             sudo_password=sudo_password,
-            output_callback=lambda line: root.after(0, lambda value=line: append_output(value)),
+            output_callback=on_line,
             complete_callback=lambda output, code, was_cancelled: root.after(
                 0, lambda: mark_complete(output, code, was_cancelled)
             ),

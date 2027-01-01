@@ -313,7 +313,7 @@ def create_selected_item_actions(action_frame, root, display_manager, refresh_im
         msg = f"Delete {count} image(s)?" if count > 1 else f"Delete image {_image_ref(rows[0])}?"
         if confirm_action_dialog(root, "Confirm", msg):
             _run_mutation(
-                DOCKER_IMAGE_RM.format(images=' '.join(_quote(row[3]) for row in rows)),
+                DOCKER_IMAGE_RM.format(images=_join_quoted(dict.fromkeys(_image_ref(row) for row in rows))),
                 "Image Delete",
             )
 
@@ -643,6 +643,7 @@ def create_selected_item_actions(action_frame, root, display_manager, refresh_im
             sudo=True,
             sudo_password=get_sudo_password(),
             loading_callback=show_loading_callback,
+            report_errors=True,
         )
 
     def compose_inspect_selected():

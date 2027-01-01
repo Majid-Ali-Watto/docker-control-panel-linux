@@ -10,6 +10,8 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+from src.utils.threads import line_batcher
+
 
 class TerminalPanel(tk.Frame):
     """
@@ -203,9 +205,11 @@ class TerminalPanel(tk.Frame):
 
                 # Stream stdout and stderr in separate threads
                 def _stream(pipe, tag):
+                    on_line, flush = line_batcher(self.after, lambda lines: self._append(tag, "".join(lines)))
                     for line in iter(pipe.readline, ""):
-                        self.after(0, lambda l=line, t=tag: self._append(t, l))
+                        on_line(line)
                     pipe.close()
+                    self.after(0, flush)
 
                 t_out = threading.Thread(target=_stream, args=(proc.stdout, "out"), daemon=True)
                 t_err = threading.Thread(target=_stream, args=(proc.stderr, "err"), daemon=True)

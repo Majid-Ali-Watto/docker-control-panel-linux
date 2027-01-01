@@ -450,13 +450,18 @@ class DisplayManager:
         body = tkfont.Font(font=("JetBrains Mono", 9))
         head = tkfont.Font(font=("Arial", 9, "bold"))
         texts = [self._formatted(row) for row in self._rows[:300]]
+        spare = self.table_widget.winfo_width() - 54    # minus the "No." column and the border
         for i, col in enumerate(self._columns):
             widest = head.measure(col) + 36            # room for the sort arrow
-            for row in texts:
-                if i < len(row):
-                    widest = max(widest, body.measure(row[i]) + 24)
-            self.table_widget.column(col, anchor=tk.W, width=min(max(widest, 70), 460),
-                                     minwidth=70, stretch=(i == len(self._columns) - 1))
+            # measuring every cell takes most of the time of a reload: the longest few decide
+            for text in sorted({row[i] for row in texts if i < len(row)}, key=len)[-3:]:
+                widest = max(widest, body.measure(text) + 24)
+            width = min(max(widest, 70), 460)
+            last = i == len(self._columns) - 1
+            # ttk only stretches on a resize, so a new set of columns must fill the width itself
+            self.table_widget.column(col, anchor=tk.W, width=max(width, spare) if last else width,
+                                     minwidth=70, stretch=last)
+            spare -= width
 
     # ---- row-action buttons ----------------------------------------------
 
@@ -519,13 +524,15 @@ class DisplayManager:
 
         # Stats control buttons (interval / Live Stats / Refresh) sit on the right of the same bar
         if self.current_table_type == 'container_stats':
-            columns = {"⏱": 97, "Live Stats": 98, "Refresh": 99}
-            for widget in self.action_frame.winfo_children():
-                if isinstance(widget, ttk.Button):
-                    key = next((k for k in columns if k in str(widget.cget("text"))), None)
-                    if key:
-                        widget.grid(row=0, column=columns[key], sticky="e", padx=5)
+            for column, widget in self._stats_buttons().items():
+                widget.grid(row=0, column=column, sticky="e", padx=5)
             self.action_frame.columnconfigure(96, weight=1)
+
+    def _stats_buttons(self):
+        """{grid column: button} of the Live Stats controls created by stats.tables."""
+        columns = {"⏱": 97, "Live Stats": 98, "Refresh": 99}
+        return {column: widget for widget in self.action_frame.winfo_children() if isinstance(widget, ttk.Button)
+                for key, column in columns.items() if key in str(widget.cget("text"))}
 
     def _layout_action_buttons(self):
         """Grid the visible action buttons, wrapping onto new lines to fit the window width."""
@@ -533,6 +540,8 @@ class DisplayManager:
         if not buttons:
             return
         available = self.action_frame.winfo_width()
+        if self.current_table_type == 'container_stats' and available > 1:    # its own buttons sit on the right
+            available -= sum(w.winfo_reqwidth() + 10 for w in self._stats_buttons().values())
         label_w = self.action_label.winfo_reqwidth() + 15 if self.action_label else 0
         cell_w = max(btn.winfo_reqwidth() for _, btn in buttons) + 6
         per_row = max(1, (available - label_w) // cell_w) if available > 1 else len(buttons)
@@ -636,9 +645,11 @@ class DisplayManager:
         self.table_widget["show"] = "headings"
         self.table_widget.heading("No.", text="No.")
         self.table_widget.column("No.", anchor=tk.CENTER, width=50, stretch=False)
+        top = self.table_widget.yview()[0] if same_view else 0
         self._fit_columns()
 
         self._populate()
+        self.table_widget.yview_moveto(top)      # a live reload must not jump back to the first row
         self.update_action_buttons()
 
     def show_text_output(self, text):
@@ -660,7 +671,8 @@ class DisplayManager:
 
         self.text_widget.delete(1.0, tk.END)
         self.text_widget.insert(tk.END, text)
-        self.text_widget.see(tk.END)
+        # read from the top; a failed command's reason is its last line
+        self.text_widget.see(tk.END if "failed" in str(text).split("\n", 1)[0] else "1.0")
 
         # Hide action buttons
         self.update_action_buttons()

@@ -72,17 +72,18 @@ class Tooltip:
 def prompt_password_dialog(root, on_success_callback):
     """Prompt user for sudo password with a dialog"""
     from src.config.config_manager import load_saved_password, save_password, set_sudo_password
-    
-    # Check if password is saved
+    from src.utils.utils import sudo_password_error
+
+    # Use the saved password, unless it stopped working (changed since): then ask again
     saved_password = load_saved_password()
-    if saved_password:
+    if saved_password and not sudo_password_error(saved_password):
         set_sudo_password(saved_password)
         return True
     
     # Create password dialog
     dialog = tk.Toplevel(root)
     dialog.title("Sudo Password Required")
-    dialog.geometry("400x180")
+    dialog.geometry("400x205")
     dialog.resizable(False, False)
     dialog.transient(root)
     dialog.grab_set()
@@ -107,9 +108,13 @@ def prompt_password_dialog(root, on_success_callback):
     password_entry.pack(pady=5)
     password_entry.focus()
     
-    save_var = tk.BooleanVar(value=False)
+    problem = ttk.Label(dialog, style="Danger.TLabel", font=("Arial", 9), wraplength=370,
+                        text="The saved password no longer works." if saved_password else "")
+    problem.pack()
+
+    save_var = tk.BooleanVar(value=bool(saved_password))
     save_check = ttk.Checkbutton(dialog, text="Remember password", variable=save_var)
-    save_check.pack(pady=8)
+    save_check.pack(pady=(2, 6))
     
     # Enable keyboard navigation in dialog
     password_entry.bind("<Tab>", lambda e: save_check.focus() or "break")
@@ -118,6 +123,13 @@ def prompt_password_dialog(root, on_success_callback):
     def on_ok():
         pwd = password_var.get()
         if pwd:
+            problem.config(text="Checking…")
+            dialog.update_idletasks()
+            error = sudo_password_error(pwd)
+            if error:
+                problem.config(text=f"Not accepted: {error.splitlines()[-1]}")
+                password_entry.select_range(0, tk.END)
+                return
             result['password'] = pwd
             result['save'] = save_var.get()
             dialog.destroy()
@@ -199,6 +211,7 @@ def change_password_dialog(root):
         set_sudo_password,
         has_saved_password,
     )
+    from src.utils.utils import sudo_password_error
     
     dialog = tk.Toplevel(root)
     dialog.title("Change Password")
@@ -220,6 +233,10 @@ def change_password_dialog(root):
     def on_ok():
         pwd = password_var.get()
         if pwd:
+            error = sudo_password_error(pwd)
+            if error:
+                messagebox.showerror("Password Not Accepted", error, parent=dialog)
+                return
             set_sudo_password(pwd)
             if save_var.get():
                 save_password(pwd)

@@ -516,6 +516,7 @@ def load_image_dialog(root, show_text_output_callback, refresh_callback=None):
         sudo=True,
         sudo_password=get_sudo_password(),
         callback=_make_output_callback(show_text_output_callback, "Image Load", refresh_callback, root),
+        cancellable=False,
     )
 
 
@@ -540,6 +541,7 @@ def import_image_dialog(root, show_text_output_callback, refresh_callback=None):
         sudo=True,
         sudo_password=get_sudo_password(),
         callback=_make_output_callback(show_text_output_callback, "Image Import", refresh_callback, root),
+        cancellable=False,
     )
 
 
