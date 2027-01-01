@@ -56,8 +56,10 @@ install: ## Install from source: system packages, Docker, .venv, menu entry (ins
 uninstall: ## Remove the source install: menu entry, command, icon, .venv (uninstall.sh)
 	./uninstall.sh
 
-test: ## Unit tests (no Docker daemon needed)
-	$(PYTHON) -m unittest discover -s tests -t . -v
+# on a virtual screen, so no test window opens on the desktop; XMODIFIERS: see prepare_environment()
+test: ## Unit tests, in the background (needs the xvfb package, no Docker daemon)
+	@command -v xvfb-run >/dev/null || { echo "The tests need a virtual screen: sudo apt install xvfb"; exit 1; }
+	XMODIFIERS=@im=none xvfb-run -a -s "-screen 0 1920x1080x24" $(PYTHON) -m unittest discover -s tests -t . -v
 
 lint: ## ruff (pyflakes errors) + compileall
 	ruff check .
