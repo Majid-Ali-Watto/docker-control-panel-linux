@@ -327,7 +327,8 @@ def show_my_resource(show_table_callback, show_loading_callback):
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -t . -v      # or: make test
+make test       # unit tests, on a virtual screen (needs the xvfb package)
+make bench      # start-up, table, resize and memory numbers against their limits
 ```
 
 Unit tests cover the command constants, GUI action wiring and the newer features (settings, keyring storage, engine swap, events, registry, System). They use `unittest.mock` — no real Docker daemon required. GitHub Actions does not run on push: start the **CI** workflow by hand from the Actions tab and tick whether to lint, whether to test, and which distribution images to test the installer on.
