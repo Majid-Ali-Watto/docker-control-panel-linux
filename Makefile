@@ -12,7 +12,7 @@ PIDFILE    := .docker-gui.pid
 # the project's own venv (made by install.sh or `make venv`), else the system Python
 PYTHON     ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: help run start stop restart status venv install uninstall test lint legal \
+.PHONY: help run start stop restart status venv install uninstall test bench lint legal \
         deb deb-check deb-install deb-remove tarball bundle release clean
 
 help: ## Show this list
@@ -56,10 +56,17 @@ install: ## Install from source: system packages, Docker, .venv, menu entry (ins
 uninstall: ## Remove the source install: menu entry, command, icon, .venv (uninstall.sh)
 	./uninstall.sh
 
-# on a virtual screen, so no test window opens on the desktop; XMODIFIERS: see prepare_environment()
+# a virtual screen, so no test window opens on the desktop; XMODIFIERS: see prepare_environment()
+HIDDEN     := XMODIFIERS=@im=none xvfb-run -a -s "-screen 0 1920x1080x24"
+NEED_XVFB  := command -v xvfb-run >/dev/null || { echo "The tests need a virtual screen: sudo apt install xvfb"; exit 1; }
+
 test: ## Unit tests, in the background (needs the xvfb package, no Docker daemon)
-	@command -v xvfb-run >/dev/null || { echo "The tests need a virtual screen: sudo apt install xvfb"; exit 1; }
-	XMODIFIERS=@im=none xvfb-run -a -s "-screen 0 1920x1080x24" $(PYTHON) -m unittest discover -s tests -t . -v
+	@$(NEED_XVFB)
+	$(HIDDEN) $(PYTHON) -m unittest discover -s tests -t . -v
+
+bench: ## Speed and memory of the app against limits, in the background
+	@$(NEED_XVFB)
+	$(HIDDEN) $(PYTHON) -m tests.benchmark
 
 lint: ## ruff (pyflakes errors) + compileall
 	ruff check .
