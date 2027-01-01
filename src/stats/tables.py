@@ -11,6 +11,7 @@ from src.docker.actions import check_docker_running
 from src.config.config_manager import get_sudo_password, get_setting, set_setting
 from src.shared.helpers import is_error_output
 from src.utils.utils import async_run
+from src.docker.api import container_stats
 from src.docker.commands import (
     DOCKER_STATS_NO_STREAM,
     DOCKER_DISK_STORAGE_SIMPLE,
@@ -146,7 +147,8 @@ def _fetch_stats(show_table_callback, show_loading_callback, display_manager, on
 
     async_run(
         DOCKER_STATS_NO_STREAM,
-        callback, sudo=True, sudo_password=get_sudo_password(), loading_callback=show_loading_callback
+        callback, sudo=True, sudo_password=get_sudo_password(), loading_callback=show_loading_callback,
+        read=container_stats
     )
 
 

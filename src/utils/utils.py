@@ -227,13 +227,15 @@ def run_cmd(cmd, sudo=False, sudo_password=None, input_text=None):
 
 
 def async_run(cmd, callback=None, sudo=False, sudo_password=None, loading_callback=None, cancellable=True,
-              prepare=None, report_errors=False):
+              prepare=None, report_errors=False, read=None):
     """Run a command in a thread. A cancellable run (loading a view) is dropped when a newer one
     starts or the view changes, so a stale list never replaces the current one. Commands that
     change state pass cancellable=False: their result (status, list reload) must always arrive.
     `callback` runs on the Tk thread (see set_ui_dispatcher), so slow follow-up work (more docker
     calls) belongs in `prepare(result)`: it runs on the worker and `callback` gets what it returns.
-    `report_errors` (lists): a failed command is shown as an error, not parsed as an empty list."""
+    `report_errors` (lists): a failed command is shown as an error, not parsed as an empty list.
+    `read()`, when given, is a faster source of the same output (see docker/api.py); the command
+    runs only if it returns None."""
     cancel_event = threading.Event()
     if cancellable:
         cancel_current_operation()
@@ -245,7 +247,9 @@ def async_run(cmd, callback=None, sudo=False, sudo_password=None, loading_callba
         result = deliver = None
         try:
             if not cancel_event.is_set():
-                result = run_cmd(cmd, sudo, sudo_password)
+                result = read() if read else None
+                if result is None:
+                    result = run_cmd(cmd, sudo, sudo_password)
                 failed = report_errors and _error_reporter['show'] and getattr(result, 'returncode', 0)
                 deliver = _error_reporter['show'] if failed else callback
                 if prepare and not failed:

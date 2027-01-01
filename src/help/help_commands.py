@@ -64,7 +64,7 @@ _DESCRIPTIONS = {
     "DOCKER_PS_STATUS": "Names and states of all containers, checked every minute for the sidebar health badge",
     "DOCKER_PS_PORTS": "Published ports of running containers (Networks → Ports)",
     # Stats
-    "DOCKER_STATS_NO_STREAM": "One-time CPU / memory / network / block I/O snapshot of running containers (Stats)",
+    "DOCKER_STATS_NO_STREAM": "One-time CPU / memory / network / block I/O snapshot of running containers (Stats; the same numbers are read from Docker's local socket when your user can open it)",
     # Container actions
     "DOCKER_START_ALL": "Start every container (Containers → Start All)",
     "DOCKER_STOP_ALL": "Stop every container (Containers → Stop All)",

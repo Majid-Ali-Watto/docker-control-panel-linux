@@ -509,6 +509,88 @@ class TestComposeEditor(_Base):
         self.assertNotIn("nonsense", Path(self.path).read_text())
 
 
+class TestDockerApi(unittest.TestCase):
+    """Live Stats from the Engine API, against a small HTTP server on a real unix socket."""
+
+    CID = "abcdef1234567890"
+
+    def setUp(self):
+        import http.server
+        import socketserver
+        import threading
+        from src.docker import api
+        self.api, self.cpu, case = api, 1_000_000_000, self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                case.cpu += 250_000_000          # a quarter of the 2 s of system CPU added per sample
+                found = "/gone/" not in self.path
+                body = json.dumps([{"Id": case.CID}, {"Id": "gone"}] if self.path == "/containers/json" else case.stats())
+                self.send_response(200 if found else 404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def address_string(self):
+                return "unix"
+
+            def log_message(self, *args):
+                pass
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = folder.name + "/docker.sock"
+        server = socketserver.ThreadingUnixStreamServer(self.path, Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for p in (patch.object(api, "_samples", {}), patch.object(api, "_SAMPLE_GAP", 0),
+                  patch.object(api, "engine", return_value="docker"), patch.object(api, "get_sudo_password", return_value=None),
+                  patch.object(api, "run_cmd", side_effect=lambda *a, **k: _out("unix://" + self.path))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def stats(self):
+        return {"name": "/web", "pids_stats": {"current": 3}, "networks": {"eth0": {"rx_bytes": 1234, "tx_bytes": 126}},
+                "cpu_stats": {"cpu_usage": {"total_usage": self.cpu}, "system_cpu_usage": self.cpu * 8, "online_cpus": 4},
+                "memory_stats": {"usage": 60 * 1024 ** 2, "limit": 100 * 1024 ** 2, "stats": {"inactive_file": 10 * 1024 ** 2}},
+                "blkio_stats": {"io_service_bytes_recursive": [{"op": "read", "value": 41000}, {"op": "write", "value": 41900000}]}}
+
+    def test_prints_what_docker_stats_prints(self):
+        output = self.api.container_stats()
+        self.assertEqual(output, "abcdef123456\tweb\t50.00%\t50MiB / 100MiB\t50.00%\t1.23kB / 126B\t41kB / 41.9MB\t3")
+        self.assertEqual(output.returncode, 0)
+
+    def test_containers_without_network_disk_or_memory_data(self):
+        bare = {"name": "/x", "cpu_stats": {"cpu_usage": {"total_usage": 0}}, "memory_stats": {},
+                "blkio_stats": {"io_service_bytes_recursive": None}}
+        self.assertEqual(self.api._format("id", bare, (0, 0, 0), (0, 0, 0)), "id\tx\t0.00%\t0B / 0B\t0.00%\t0B / 0B\t0B / 0B\t0")
+
+    def test_falls_back_to_the_command(self):
+        for context in ("ssh://me@server", "unix:///nonexistent.sock"):
+            with patch.object(self.api, "run_cmd", return_value=_out(context)):
+                self.assertIsNone(self.api.container_stats())
+        with patch.object(self.api, "engine", return_value="podman"):
+            self.assertIsNone(self.api.container_stats())
+        with patch.object(self.api, "get_sudo_password", return_value=FAKE_PW), \
+                patch.object(self.api.os, "access", return_value=False):
+            self.assertIsNone(self.api.container_stats())
+
+    def test_async_run_uses_the_command_only_without_an_api_answer(self):
+        from src.utils import utils
+        got = []
+        with patch.object(utils, "startThreadForTask", side_effect=_sync_thread), \
+                patch.dict(utils._ui_dispatcher, {"run": None}), \
+                patch.object(utils, "run_cmd", return_value=_out("cli")) as run:
+            utils.async_run("docker stats", got.append, read=lambda: _out("api"))
+            run.assert_not_called()
+            utils.async_run("docker stats", got.append, read=lambda: None)
+        self.assertEqual(got, ["api", "cli"])
+
+
 class TestBackgroundWork(unittest.TestCase):
     """async_run ordering, load errors, stream batching, password check."""
 
