@@ -49,6 +49,9 @@ class DisplayManager:
         self._badge = None           # "N items" count label next to the table title
         self._badge_noun = "item"
         self._date_col = None        # index of the CREATED column, when the table has one
+        # Tk reopens a font on every measure() (~1 ms) unless a widget uses it: unplaced labels do
+        self._fonts = [tkfont.Font(root=output_container, font=f) for f in (("JetBrains Mono", 9), ("Arial", 9, "bold"))]
+        self._font_holders = [tk.Label(output_container, font=f) for f in self._fonts]
 
         # Sort / date-filter state (persists while the same list is reloaded)
         self._sort_var = tk.StringVar(master=output_container, value=self._NO_SORT)
@@ -447,8 +450,7 @@ class DisplayManager:
     def _fit_columns(self):
         """Size each column to its widest cell/heading (measured, bounded) so nothing is clipped
         and nothing is wastefully wide; the last column takes any leftover space."""
-        body = tkfont.Font(font=("JetBrains Mono", 9))
-        head = tkfont.Font(font=("Arial", 9, "bold"))
+        body, head = self._fonts
         texts = [self._formatted(row) for row in self._rows[:300]]
         spare = self.table_widget.winfo_width() - 54    # minus the "No." column and the border
         for i, col in enumerate(self._columns):

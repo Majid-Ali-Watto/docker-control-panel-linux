@@ -1889,6 +1889,20 @@ class TestRoundedHelpers(_Base):
         self.assertEqual(on_fill("#00bc8c", "#ffffff"), "#000000")   # white on bright green is 2.4:1
         self.assertEqual(on_fill("#375a7f", "#ffffff"), "#ffffff")
 
+    def test_rounded_images_are_opaque_and_resizing_makes_no_new_ones(self):
+        # a see-through image makes Tk read the screen back on every draw; one per size never got freed
+        from src.ui import rounded
+        panel = rounded.RoundedPanel(self.root, "#102030", radius=10, outline="#405060")
+        panel._redraw(300, 100)
+        cached = len(rounded._images)
+        for width in range(301, 320):
+            panel._redraw(width, 100)
+        self.assertEqual(len(rounded._images), cached)
+        for photo in panel._photos:
+            self.assertEqual((photo.width(), photo.height()), (10, 10))
+            self.assertFalse(any(photo.transparency_get(x, y) for x in range(10) for y in range(10)))
+        panel.destroy()
+
     def test_badge_grows_with_its_text(self):
         from src.ui.rounded import RoundedBadge
         badge = RoundedBadge(self.root, text="1")

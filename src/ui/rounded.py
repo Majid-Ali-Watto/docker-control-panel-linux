@@ -9,8 +9,6 @@ Tk has no border-radius, so two techniques are used:
     rounded background on a Canvas and hosts the content in ``.body``.
 """
 
-import base64
-import io
 import itertools
 import tkinter as tk
 from tkinter import ttk
@@ -155,41 +153,50 @@ def readable_color(color, need=4.5):
     return readable(color, surface_color(), need)
 
 
-def _rgba(color):
-    if not color:
-        return (0, 0, 0, 0)
-    try:
-        return ImageColor.getcolor(color, "RGBA")
-    except ValueError:
-        pass
-    try:
-        return (*_rgb(color), 255)
-    except ValueError:
-        return (0, 0, 0, 0)
-
-
-def _rounded_image(master, width, height, radius, fill, outline=None, outline_width=1):
-    """Anti-aliased rounded rectangle with transparent corners (fill/outline are colour strings)."""
-    key = (str(master), width, height, radius, fill, outline, outline_width)
-    if key in _images and _images[key].tk is master.tk:    # not one left by a destroyed Tk
-        return _images[key]
-    s = _SCALE
-    img = Image.new("RGBA", (width * s, height * s), (0, 0, 0, 0))
+def _corners(radius, fill, outline, behind):
+    """{anchor: image} of a rounded rectangle's corners, blended onto the colour `behind`. Opaque on
+    purpose: Tk reads the screen back for every piece of a see-through image it draws (40x slower)."""
+    side, s = 2 * radius + 8, _SCALE
+    img = Image.new("RGB", (side * s, side * s), _rgb(behind))
     draw = ImageDraw.Draw(img)
-    box = (0, 0, width * s - 1, height * s - 1)
+    end = side * s - 1
+    draw.rounded_rectangle((0, 0, end, end), radius * s, fill=_rgb(outline or fill))
     if outline:
-        draw.rounded_rectangle(box, radius * s, fill=_rgba(outline))
-        inset = outline_width * s
-        draw.rounded_rectangle((inset, inset, width * s - 1 - inset, height * s - 1 - inset),
-                               max(radius - outline_width, 0) * s, fill=_rgba(fill))
-    else:
-        draw.rounded_rectangle(box, radius * s, fill=_rgba(fill))
-    png = io.BytesIO()
-    img.resize((width, height), Image.LANCZOS).save(png, format="PNG")
-    # Tk reads PNG (with alpha) natively, so Pillow's ImageTk module is not needed
-    photo = tk.PhotoImage(master=master, data=base64.b64encode(png.getvalue()))
-    _images[key] = photo
-    return photo
+        draw.rounded_rectangle((s, s, end - s, end - s), max(radius - 1, 0) * s, fill=_rgb(fill))
+    img = img.resize((side, side), Image.LANCZOS)
+    far = side - radius
+    return {"nw": img.crop((0, 0, radius, radius)), "ne": img.crop((far, 0, side, radius)),
+            "sw": img.crop((0, far, radius, side)), "se": img.crop((far, far, side, side))}
+
+
+def _photo(master, img):
+    data = b"P6 %d %d 255\n" % img.size + img.tobytes()      # PPM: no PNG round trip
+    return tk.PhotoImage(master=master, data=data, format="ppm")
+
+
+def _cached(master, key, build):
+    images = _images.get(key)
+    if images is None or images[0].tk is not master.tk:      # not ones left by a destroyed Tk
+        images = _images[key] = build()
+    return images
+
+
+def _corner_photos(master, radius, fill, outline, behind):
+    """The four corners as PhotoImages, in the order nw, ne, sw, se."""
+    return _cached(master, (radius, fill, outline, behind),
+                   lambda: [_photo(master, img) for img in _corners(radius, fill, outline, behind).values()])
+
+
+def _tile_photo(master, size, radius, fill, outline, behind):
+    """Square nine-slice source image: a plain (outlined) square with rounded corners."""
+    def build():
+        img = Image.new("RGB", (size, size), _rgb(fill))
+        if outline:
+            ImageDraw.Draw(img).rectangle((0, 0, size - 1, size - 1), outline=_rgb(outline))
+        for anchor, corner in _corners(radius, fill, outline, behind).items():
+            img.paste(corner, (size - radius if "e" in anchor else 0, size - radius if "s" in anchor else 0))
+        return [_photo(master, img)]
+    return _cached(master, (size, radius, fill, outline, behind), build)[0]
 
 
 def _swap_element(layout, old, new):
@@ -210,16 +217,17 @@ def _swap_element(layout, old, new):
     return result
 
 
-def _install(style, root, style_name, old_element, states, radius=RADIUS, padding=1):
+def _install(style, root, style_name, old_element, states, surface, radius=RADIUS, padding=1):
     """Create an image element from `states` and make `style_name` use it.
 
-    states: list of (state-tuple, fill, outline); the first entry is the normal look.
+    states: list of (state-tuple, fill, outline); the first entry is the normal look. Without a
+    fill the element shows `surface`, the colour its corners are blended onto.
     """
     # Tk tiles the nine-slice centre; a large centre slice means few tiles to draw (a 3px
     # centre made wide widgets take seconds to repaint). width/height keep the minimum
     # widget size small regardless of the image size.
     size = _TILE
-    images = [(st, _rounded_image(root, size, size, radius, fill, outline)) for st, fill, outline in states]
+    images = [(st, _tile_photo(root, size, radius, fill or surface, outline, surface)) for st, fill, outline in states]
     name = f"Rounded{next(_element_ids)}.{old_element}"
     normal = images[0][1]
     style.element_create(name, "image", normal,
@@ -285,7 +293,7 @@ def _round_buttons(style, root, surface):
                     else readable(text, fill, need)
         states = [(st, fills[st], edges[st]) for st in fills]
         BUTTON_PALETTE[name] = {st: (fills[st], texts[st]) for st in fills}
-        _install(style, root, name, "Button.border", states)
+        _install(style, root, name, "Button.border", states, surface)
         _paint_behind(style, name, surface)
         style.configure(name, foreground=texts[()])
         style.map(name, foreground=[("disabled", texts[("disabled",)]),
@@ -300,7 +308,7 @@ def _round_fields(style, root, surface):
         theme = _theme_original(style, name, ("fieldbackground", "bordercolor", "foreground"),
                                 ((), ("disabled",), ("readonly",), ("invalid",), ("focus",), ("hover",)))
         states = [(st, c["fieldbackground"], c["bordercolor"]) for st, c in theme.items()]
-        _install(style, root, name, element, states, padding=2)
+        _install(style, root, name, element, states, surface, padding=2)
         base_fill = theme[()]["fieldbackground"]
         dim = theme[("disabled",)]["foreground"]
         if dim and base_fill:
@@ -322,10 +330,10 @@ def _set_sticky(layout, element, sticky):
     return result
 
 
-def _round_frames(style, root):
+def _round_frames(style, root, surface):
     ttk.Labelframe(root).destroy()
     edge = _lookup(style, "TLabelframe", "bordercolor")
-    _install(style, root, "TLabelframe", "Labelframe.border", [((), None, edge)], padding=0)
+    _install(style, root, "TLabelframe", "Labelframe.border", [((), None, edge)], surface, padding=0)
 
 
 def _muted_label(style, surface):
@@ -349,7 +357,7 @@ def apply_rounded_styles(style, root):
     _tone_labels(style)
     _round_buttons(style, root, surface)
     _round_fields(style, root, surface)
-    _round_frames(style, root)
+    _round_frames(style, root, surface)
     refresh_panels()
 
 
@@ -370,7 +378,7 @@ class RoundedPanel(tk.Canvas):
         self.fill, self.outline, self.radius = fill, outline, radius
         # inset the body so its square corners stay inside the rounded outline
         self._pad, self._fit_width = max(padding, -(-radius * 3 // 10) + 1), fit_width
-        self._photo = None
+        self._photos = None
         self.body = tk.Frame(self)
         self.body.configure(bg=fill)
         self._window = self.create_window(padding, padding, window=self.body, anchor="nw")
@@ -397,8 +405,14 @@ class RoundedPanel(tk.Canvas):
         if width < 2 or height < 2:
             return
         self.delete("surface")
-        self._photo = _rounded_image(self, width, height, self.radius, self.fill, self.outline)
-        self.create_image(0, 0, image=self._photo, anchor="nw", tags="surface")
+        self.create_rectangle(0, 0, width - 1, height - 1, fill=self.fill, outline=self.outline or self.fill,
+                              tags="surface")
+        # only the corners are images, so a resize draws (and caches) nothing new
+        self._photos = _corner_photos(self, min(self.radius, width // 2, height // 2), self.fill, self.outline,
+                                      self.cget("bg"))
+        for photo, anchor in zip(self._photos, ("nw", "ne", "sw", "se")):
+            self.create_image(width if "e" in anchor else 0, height if "s" in anchor else 0,
+                              image=photo, anchor=anchor, tags="surface")
         self.tag_lower("surface")
 
     def destroy(self):
